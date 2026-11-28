@@ -68,7 +68,7 @@ export default function StaffServiceDesk({ scheduleIds, isAdmin = false, showOrd
           .limit(100)
         : Promise.resolve({ data: [], error: null })
 
-      if (!isAdmin) {
+      if (!isAdmin && scheduleIds.length <= 40) {
         if (showOrders) orderQuery = orderQuery.in('schedule_id', scheduleIds)
         if (showReports) reportQuery = reportQuery.in('schedule_id', scheduleIds)
       }

@@ -200,7 +200,7 @@ export default function OnboardCulinaryShowcase({
         }}
       >
         {filteredItems.map(item => {
-          const itemKey = item.dbId || item.id
+          const itemKey = item.id
           const qty = quantities[itemKey] || 0
           const hasError = imgErrors[item.id]
 
@@ -482,26 +482,58 @@ export default function OnboardCulinaryShowcase({
               })}
             </div>
 
-            {/* Passenger & Seat Selector */}
+            {/* Booking / Train & Passenger Selector */}
             <div style={{ display: 'grid', gap: '0.75rem', marginBottom: '1.25rem' }}>
               {bookings.length > 0 && (
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 700, color: 'var(--rh-text-2)', marginBottom: 4 }}>
-                    Pilih Penumpang & Kursi
-                  </label>
-                  <select
-                    className="rh-input"
-                    value={passengerId}
-                    onChange={e => setPassengerId(e.target.value)}
-                    style={{ width: '100%', borderRadius: 10, padding: '0.6rem 0.75rem', fontSize: '0.88rem' }}
-                  >
-                    {(selectedBooking?.booking_seats || []).map(seatItem => (
-                      <option key={seatItem.passenger_id} value={seatItem.passenger_id}>
-                        {seatItem.passengers?.full_name} · Kursi {seatItem.seats?.seat_number}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                <>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 700, color: 'var(--rh-text-2)', marginBottom: 4 }}>
+                      Kereta &amp; Tiket Tujuan
+                    </label>
+                    <select
+                      className="rh-input"
+                      value={selectedBooking?.id || ''}
+                      onChange={e => {
+                        const nextId = e.target.value
+                        if (setBookingId) setBookingId(nextId)
+                        const nextBooking = bookings.find(b => b.id === nextId)
+                        if (setPassengerId) {
+                          setPassengerId(nextBooking?.booking_seats?.[0]?.passenger_id || '')
+                        }
+                      }}
+                      style={{ width: '100%', borderRadius: 10, padding: '0.6rem 0.75rem', fontSize: '0.88rem' }}
+                    >
+                      {bookings.map(b => {
+                        const trainName = b.schedules?.trains?.name || 'Kereta Api'
+                        const depDate = b.schedules?.departure_time
+                          ? new Date(b.schedules.departure_time).toLocaleDateString('id-ID', { day: 'numeric', month: 'short' })
+                          : ''
+                        return (
+                          <option key={b.id} value={b.id}>
+                            {trainName}{depDate ? ` (${depDate})` : ''} · {b.booking_code}
+                          </option>
+                        )
+                      })}
+                    </select>
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 700, color: 'var(--rh-text-2)', marginBottom: 4 }}>
+                      Pilih Penumpang &amp; Kursi
+                    </label>
+                    <select
+                      className="rh-input"
+                      value={passengerId}
+                      onChange={e => setPassengerId(e.target.value)}
+                      style={{ width: '100%', borderRadius: 10, padding: '0.6rem 0.75rem', fontSize: '0.88rem' }}
+                    >
+                      {(selectedBooking?.booking_seats || []).map(seatItem => (
+                        <option key={seatItem.passenger_id} value={seatItem.passenger_id}>
+                          {seatItem.passengers?.full_name} · Kursi {seatItem.seats?.seat_number}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </>
               )}
 
               {/* Delivery Note */}

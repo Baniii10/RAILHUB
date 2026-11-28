@@ -44,6 +44,7 @@ import {
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import OperationalDashboardShell from '@/components/layout/OperationalDashboardShell'
+import StaffServiceDesk from '@/components/services/StaffServiceDesk'
 import LiveRoleClock from '@/components/ui/LiveRoleClock'
 import { useAuth } from '@/contexts/AuthContext'
 import { useConfirm } from '@/contexts/ConfirmDialogContext'
@@ -116,12 +117,13 @@ function getTripOperationalCategory(schedule, nowTime = new Date()) {
   return 'belum_jalan'
 }
 
-// Minimal 5-Tab Top Navigation (No Sidebar Clutter)
-const getAdminMenuGroups = ({ unassignedCount }) => [
+// Clean Top Navigation (All Roles & Services Connected)
+const getAdminMenuGroups = ({ unassignedCount, pendingServicesCount }) => [
   {
     items: [
       { id: 'overview', label: 'Ringkasan', icon: LayoutDashboard },
       { id: 'journeys', label: 'Perjalanan', icon: CalendarDays },
+      { id: 'services', label: 'Layanan', icon: Utensils, badge: pendingServicesCount || 0, badgeColor: '#ea580c' },
       { id: 'staff', label: 'Petugas', icon: ShieldCheck, badge: unassignedCount || 0, badgeColor: '#f59e0b' },
       { id: 'trains', label: 'Master Data', icon: Train },
       { id: 'finance', label: 'Transaksi', icon: CircleDollarSign },
@@ -135,7 +137,7 @@ function AdminDashboardContent() {
   const { user, profile, loading: authLoading } = useAuth()
   const { confirm } = useConfirm()
 
-  const validTabs = useMemo(() => ['overview', 'journeys', 'staff', 'trains', 'routes', 'stations', 'finance', 'bookings', 'users'], [])
+  const validTabs = useMemo(() => ['overview', 'journeys', 'services', 'staff', 'trains', 'routes', 'stations', 'finance', 'bookings', 'users'], [])
   const tabQuery = searchParams.get('tab')
   const initialTab = (tabQuery && validTabs.includes(tabQuery)) ? tabQuery : 'overview'
 
@@ -179,6 +181,8 @@ function AdminDashboardContent() {
   const [usersList, setUsersList] = useState([])
   const [assignments, setAssignments] = useState([])
   const [staffUsers, setStaffUsers] = useState([])
+  const [adminFoodOrders, setAdminFoodOrders] = useState([])
+  const [adminReports, setAdminReports] = useState([])
 
   // Dynamic Journeys & Staff Assignment Schedules
   const [journeySchedules, setJourneySchedules] = useState([])
@@ -381,6 +385,8 @@ function AdminDashboardContent() {
         bookingsRes,
         profilesRes,
         assignmentsRes,
+        foodOrdersRes,
+        passengerReportsRes,
       ] = await Promise.all([
         supabase.rpc('get_admin_dashboard_stats'),
         supabase.from('stations').select('id, code, name, city, province').order('name'),
@@ -410,6 +416,16 @@ function AdminDashboardContent() {
           .from('staff_assignments')
           .select('id, staff_id, schedule_id, profiles!staff_assignments_staff_id_fkey(id, full_name, email, role), schedules(departure_time, trains(name, train_number), routes(name))')
           .order('created_at', { ascending: false }),
+        supabase
+          .from('food_orders')
+          .select('id, order_code, status, total_amount, created_at, passengers(full_name), seats(seat_number)')
+          .order('created_at', { ascending: false })
+          .limit(50),
+        supabase
+          .from('passenger_reports')
+          .select('id, category, title, description, status, passenger_name, created_at')
+          .order('created_at', { ascending: false })
+          .limit(50),
       ])
 
       const failedResult = [stationsRes, trainsRes, routesRes, todaySchedulesRes, assignableRes, faresRes, bookingsRes, profilesRes, assignmentsRes].find(
@@ -526,6 +542,8 @@ function AdminDashboardContent() {
       setUsersList(allProfiles)
       setAssignments(mappedAssignments)
       setStaffUsers(allProfiles.filter(p => p.role === 'conductor' || p.staff_type))
+      setAdminFoodOrders(foodOrdersRes.data || [])
+      setAdminReports(passengerReportsRes.data || [])
 
       // Stats
       setStats({
@@ -1198,8 +1216,93 @@ function AdminDashboardContent() {
     })
   }, [stations, stationSearch, stationProvinceFilter])
 
+  // Live Realtime notifications for Admin across all roles
+  useEffect(() => {
+    if (!user || profile?.role !== 'admin') return undefined
+    const supabase = createClient()
+    const channel = supabase
+      .channel(`admin-live-${user.id}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'food_orders' }, (payload) => {
+        if (payload.eventType === 'INSERT') {
+          toast('Pesanan makanan baru masuk!', { icon: '🍽️' })
+        }
+        loadAdminData()
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'passenger_reports' }, (payload) => {
+        if (payload.eventType === 'INSERT') {
+          toast('Laporan penumpang baru masuk!', { icon: '🔔' })
+        }
+        loadAdminData()
+      })
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'bookings' }, () => {
+        toast('Pemesanan tiket baru masuk!', { icon: '🎫' })
+        loadAdminData()
+      })
+      .subscribe()
+
+    return () => {
+      supabase.removeChannel(channel)
+    }
+  }, [user, profile?.role, loadAdminData])
+
+  const pendingFoodOrdersCount = adminFoodOrders.filter(o => o.status === 'pending' || o.status === 'confirmed').length
+  const pendingReportsCount = adminReports.filter(r => r.status === 'pending' || r.status === 'in_progress').length
+  const pendingServicesCount = pendingFoodOrdersCount + pendingReportsCount
+
+  const adminNotifications = useMemo(() => {
+    const foodNotifs = adminFoodOrders
+      .filter(o => ['pending', 'confirmed', 'preparing'].includes(o.status))
+      .slice(0, 8)
+      .map(o => ({
+        id: `adm-fo-${o.id}`,
+        title: `Pesanan Makanan · ${o.order_code}`,
+        desc: `${o.passengers?.full_name || 'Penumpang'} (Kursi ${o.seats?.seat_number || '-'}) · ${formatIDR(o.total_amount)}`,
+        time: `${formatDate(o.created_at)} · ${formatTime(o.created_at)} WIB`,
+        badge: o.status === 'pending' ? 'Baru' : 'Proses',
+        badgeBg: o.status === 'pending' ? '#fff7ed' : '#eff6ff',
+        badgeColor: o.status === 'pending' ? '#ea580c' : '#1d4ed8',
+        unread: o.status === 'pending' || o.status === 'confirmed',
+        targetTab: 'services',
+        ts: Date.parse(o.created_at || '') || 0,
+      }))
+
+    const reportNotifs = adminReports
+      .filter(r => ['pending', 'in_progress'].includes(r.status))
+      .slice(0, 8)
+      .map(r => ({
+        id: `adm-rep-${r.id}`,
+        title: r.title || 'Laporan Penumpang',
+        desc: `${r.passenger_name || 'Penumpang'} · ${r.description?.slice(0, 70) || ''}`,
+        time: `${formatDate(r.created_at)} · ${formatTime(r.created_at)} WIB`,
+        badge: r.status === 'pending' ? 'Laporan Baru' : 'Ditangani',
+        badgeBg: '#fef2f2',
+        badgeColor: '#dc2626',
+        unread: r.status === 'pending',
+        targetTab: 'services',
+        ts: Date.parse(r.created_at || '') || 0,
+      }))
+
+    const bookingNotifs = bookings
+      .filter(b => b.status === 'paid')
+      .slice(0, 5)
+      .map(b => ({
+        id: `adm-bk-${b.id}`,
+        title: `Tiket Terbayar · ${b.booking_code}`,
+        desc: `${b.schedules?.trains?.name || 'Kereta Api'} · ${formatIDR(b.total_amount)}`,
+        time: `${formatDate(b.created_at)} · ${formatTime(b.created_at)} WIB`,
+        badge: 'Tiket',
+        badgeBg: '#ecfdf5',
+        badgeColor: '#059669',
+        unread: false,
+        targetTab: 'bookings',
+        ts: Date.parse(b.created_at || '') || 0,
+      }))
+
+    return [...foodNotifs, ...reportNotifs, ...bookingNotifs].sort((a, b) => b.ts - a.ts)
+  }, [adminFoodOrders, adminReports, bookings])
+
   const unassignedCount = schedules.filter(s => s.status !== 'cancelled' && !s.assignedStaff?.length).length
-  const menuGroups = getAdminMenuGroups({ unassignedCount })
+  const menuGroups = getAdminMenuGroups({ unassignedCount, pendingServicesCount })
   const isMasterTab = ['trains', 'routes', 'stations'].includes(activeTab)
   const isTransactionTab = ['finance', 'bookings', 'users'].includes(activeTab)
   const shellActiveTab = isMasterTab ? 'trains' : isTransactionTab ? 'finance' : activeTab
@@ -1210,13 +1313,16 @@ function AdminDashboardContent() {
     <OperationalDashboardShell
       role="admin"
       layout="topbar"
-      roleBadge="Admin"
+      roleBadge="Admin Operasional"
+      subtitle="Pusat Kendali"
       menuGroups={menuGroups}
       activeTab={shellActiveTab}
       onSelectTab={setActiveTab}
       loading={loading}
       error={error}
       onRefresh={loadAdminData}
+      notifications={adminNotifications}
+      onNotificationClick={(n) => setActiveTab(n.targetTab || 'services')}
     >
       <div style={{ paddingBottom: '2.5rem' }}>
         {/* Segmented Sub-Tabs for Master Data */}
@@ -1280,6 +1386,15 @@ function AdminDashboardContent() {
                 {sub.label}
               </button>
             ))}
+          </div>
+        )}
+
+        {/* ══════════════════════════════════════════════════════════════════════════
+            TAB: LAYANAN (PESANAN MAKANAN & LAPORAN PENUMPANG)
+        ══════════════════════════════════════════════════════════════════════════ */}
+        {activeTab === 'services' && (
+          <div style={{ display: 'grid', gap: '1rem' }}>
+            <StaffServiceDesk scheduleIds={[]} isAdmin={true} showOrders={true} showReports={true} />
           </div>
         )}
 

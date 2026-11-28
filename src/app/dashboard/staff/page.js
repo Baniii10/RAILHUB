@@ -64,11 +64,23 @@ function JourneyStatus({ status }) {
 const TABS = [
   { id: 'overview', label: 'Ringkasan', icon: LayoutDashboard },
   { id: 'validation', label: 'Scan Tiket', icon: TicketCheck },
-  { id: 'passengers', label: 'Penumpang', icon: Users },
-  { id: 'journey', label: 'Perjalanan', icon: Train },
-  { id: 'services', label: 'Layanan', icon: HelpingHand },
+  { id: 'passengers', label: 'Daftar Penumpang', icon: Users },
+  { id: 'journey', label: 'Status Kereta', icon: Train },
+  { id: 'services', label: 'Layanan Kereta', icon: HelpingHand },
 ]
 const GATE_TABS = TABS.filter(tab => ['overview', 'validation'].includes(tab.id))
+
+function getWibDateKey(value) {
+  if (!value) return ''
+  const date = value instanceof Date ? value : new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Jakarta',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(date)
+}
 
 // Staff Top Navigation Groups
 const getStaffMenuGroups = ({ isGate, ticketTotal, pendingServices }) => {
@@ -77,7 +89,7 @@ const getStaffMenuGroups = ({ isGate, ticketTotal, pendingServices }) => {
       {
         items: [
           { id: 'overview', label: 'Ringkasan Gate', icon: LayoutDashboard },
-          { id: 'validation', label: 'Scan & Validasi', icon: TicketCheck },
+          { id: 'validation', label: 'Scan Tiket', icon: TicketCheck },
         ],
       },
     ]
@@ -88,8 +100,8 @@ const getStaffMenuGroups = ({ isGate, ticketTotal, pendingServices }) => {
       items: [
         { id: 'overview', label: 'Ringkasan', icon: LayoutDashboard },
         { id: 'validation', label: 'Scan Tiket', icon: TicketCheck },
-        { id: 'passengers', label: 'Manifest', icon: Users, badge: ticketTotal || 0 },
-        { id: 'journey', label: 'Status KA', icon: Train },
+        { id: 'passengers', label: 'Daftar Penumpang', icon: Users, badge: ticketTotal || 0 },
+        { id: 'journey', label: 'Status Kereta', icon: Train },
         { id: 'services', label: 'Layanan Kereta', icon: Utensils, badge: pendingServices || 0, badgeColor: '#ea580c' },
       ],
     },
@@ -126,7 +138,9 @@ function StaffDashboardContent() {
   const [statusDrafts, setStatusDrafts] = useState({})
   const [statusNotes, setStatusNotes] = useState({})
 
-  // Manifest filters
+  // Passenger list filters & schedule range
+  const [nowMs, setNowMs] = useState(() => Date.now())
+  const [scheduleRange, setScheduleRange] = useState('today')
   const [passengerSearch, setPassengerSearch] = useState('')
   const [passengerScheduleFilter, setPassengerScheduleFilter] = useState('all')
   const [passengerValidatedFilter, setPassengerValidatedFilter] = useState('all')
@@ -205,33 +219,45 @@ function StaffDashboardContent() {
       if (assignmentError) throw assignmentError
 
       let assignments = dbAssignments || []
+      const hasRealAssignments = assignments.length > 0
 
-      // If no explicit DB assignment, automatically fallback to pre-bundled train or station schedules!
-      if (assignments.length === 0) {
+      // If no explicit DB assignment, automatically fallback to pre-bundled train schedules
+      if (!hasRealAssignments) {
         const bundled = getBundledStaffByEmail(user.email)
-        if (bundled) {
-          if (bundled.staffType === 'conductor' && bundled.trainName) {
-            const { data: trainSchedules } = await supabase
-              .from('schedules')
-              .select('id, status, departure_time, arrival_time, trains(name, train_number), routes(name, distance_km)')
-              .gte('departure_time', new Date(Date.now() - 6 * 3600 * 1000).toISOString())
-              .order('departure_time', { ascending: true })
-              .limit(50)
+        if (bundled && bundled.staffType === 'conductor' && bundled.trainName) {
+          const { data: trainSchedules } = await supabase
+            .from('schedules')
+            .select('id, status, departure_time, arrival_time, trains(name, train_number), routes(name, distance_km)')
+            .gte('departure_time', new Date(Date.now() - 6 * 3600 * 1000).toISOString())
+            .order('departure_time', { ascending: true })
+            .limit(200)
 
-            const matched = (trainSchedules || []).filter(s =>
-              s.trains?.name?.toLowerCase().includes(bundled.trainName.toLowerCase())
-            )
-            assignments = matched.map(s => ({
-              id: `bundled-${s.id}`,
-              schedule_id: s.id,
-              schedules: s,
-              isBundled: true,
-            }))
-          }
+          const matched = (trainSchedules || []).filter(s =>
+            s.trains?.name?.toLowerCase().includes(bundled.trainName.toLowerCase())
+          )
+          assignments = matched.map(s => ({
+            id: `bundled-${s.id}`,
+            schedule_id: s.id,
+            schedules: s,
+            isBundled: true,
+          }))
         }
       }
 
-      const scheduleIds = (assignments || []).map(a => a.schedule_id)
+      // Deduplicate by schedule_id and sort chronologically
+      const uniqueMap = new Map()
+      for (const a of assignments) {
+        if (a.schedule_id && !uniqueMap.has(a.schedule_id)) {
+          uniqueMap.set(a.schedule_id, a)
+        }
+      }
+      assignments = Array.from(uniqueMap.values()).sort((a, b) => {
+        const ta = Date.parse(a.schedules?.departure_time || '') || 0
+        const tb = Date.parse(b.schedules?.departure_time || '') || 0
+        return ta - tb
+      })
+
+      const scheduleIds = assignments.map(a => a.schedule_id)
 
       if (scheduleIds.length === 0) {
         setJourneys([])
@@ -244,28 +270,51 @@ function StaffDashboardContent() {
       }
 
       // 2. Fetch parallel: tickets, updates, food orders, reports
+      // Note: When staff has real DB assignments, rely on Supabase RLS instead of passing
+      // hundreds of UUIDs in .in('schedule_id', ...) which triggers HTTP 414 URI Too Long.
+      let ticketQuery = supabase
+        .from('tickets')
+        .select('id, ticket_number, is_validated, validated_at, schedule_id, passengers(full_name, id_card_number), seats(seat_number, carriages(carriage_number, carriage_class)), schedules(departure_time, trains(name, train_number), routes(name))')
+        .order('created_at', { ascending: false })
+        .limit(300)
+
+      let updateQuery = supabase
+        .from('journey_updates')
+        .select('schedule_id, status, note, created_at, profiles(full_name)')
+        .order('created_at', { ascending: false })
+        .limit(200)
+
+      let foodQuery = supabase
+        .from('food_orders')
+        .select('id, order_code, schedule_id, status, total_amount, note, created_at, passengers(full_name), seats(seat_number), food_order_items(quantity, unit_price, food_products(name))')
+        .order('created_at', { ascending: false })
+        .limit(150)
+
+      let reportQuery = supabase
+        .from('passenger_reports')
+        .select('id, schedule_id, category, title, description, status, response_note, passenger_name, created_at, bookings(booking_code)')
+        .order('created_at', { ascending: false })
+        .limit(150)
+
+      if (!hasRealAssignments) {
+        const cappedIds = scheduleIds.slice(0, 40)
+        ticketQuery = ticketQuery.in('schedule_id', cappedIds)
+        updateQuery = updateQuery.in('schedule_id', cappedIds)
+        foodQuery = foodQuery.in('schedule_id', cappedIds)
+        reportQuery = reportQuery.in('schedule_id', cappedIds)
+      }
+
       const [ticketRes, updateRes, foodRes, reportRes] = await Promise.all([
-        supabase
-          .from('tickets')
-          .select('id, ticket_number, is_validated, validated_at, schedule_id, passengers(full_name, id_card_number), seats(seat_number, carriages(carriage_number, carriage_class)), schedules(departure_time, trains(name, train_number), routes(name))')
-          .in('schedule_id', scheduleIds)
-          .order('created_at', { ascending: false }),
-        supabase
-          .from('journey_updates')
-          .select('schedule_id, status, note, created_at, profiles(full_name)')
-          .in('schedule_id', scheduleIds)
-          .order('created_at', { ascending: false }),
-        supabase
-          .from('food_orders')
-          .select('id, order_code, schedule_id, status, total_amount, note, created_at, passengers(full_name), seats(seat_number), food_order_items(quantity, unit_price, food_products(name))')
-          .in('schedule_id', scheduleIds)
-          .order('created_at', { ascending: false }),
-        supabase
-          .from('passenger_reports')
-          .select('id, schedule_id, category, title, description, status, response_note, passenger_name, created_at, bookings(booking_code)')
-          .in('schedule_id', scheduleIds)
-          .order('created_at', { ascending: false }),
+        ticketQuery,
+        updateQuery,
+        foodQuery,
+        reportQuery,
       ])
+
+      const queryError = foodRes.error || reportRes.error || ticketRes.error
+      if (queryError) {
+        setError(`Sebagian data layanan gagal dimuat: ${queryError.message}`)
+      }
 
       const fetchedTickets = ticketRes.data || []
       const latestUpdates = {}
@@ -273,7 +322,7 @@ function StaffDashboardContent() {
         if (!latestUpdates[update.schedule_id]) latestUpdates[update.schedule_id] = update
       }
 
-      setJourneys((assignments || []).map(assignment => ({
+      setJourneys(assignments.map(assignment => ({
         ...assignment,
         tickets: fetchedTickets.filter(ticket => ticket.schedule_id === assignment.schedule_id),
         latestUpdate: latestUpdates[assignment.schedule_id] || null,
@@ -303,12 +352,35 @@ function StaffDashboardContent() {
     }
   }, [loadStaffData, reloadKey])
 
-  // Periodic 30s auto reload
+  // Periodic 30s auto reload + Realtime subscription for food orders & reports
   useEffect(() => {
-    if (!user || profile?.role !== 'conductor') return
-    const timer = window.setInterval(() => setReloadKey(key => key + 1), 30000)
-    return () => window.clearInterval(timer)
-  }, [user, profile?.role])
+    if (!user || isGate) return
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now())
+      setReloadKey(key => key + 1)
+    }, 30000)
+    const supabase = createClient()
+    const channel = supabase
+      .channel(`staff-services-${user.id}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'food_orders' }, (payload) => {
+        if (payload.eventType === 'INSERT') {
+          toast('Pesanan makanan baru masuk!', { icon: '🍽️' })
+        }
+        setReloadKey(key => key + 1)
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'passenger_reports' }, (payload) => {
+        if (payload.eventType === 'INSERT') {
+          toast('Laporan bantuan baru masuk!', { icon: '🔔' })
+        }
+        setReloadKey(key => key + 1)
+      })
+      .subscribe()
+
+    return () => {
+      window.clearInterval(timer)
+      supabase.removeChannel(channel)
+    }
+  }, [user, isGate])
 
   // Validate ticket handler
   async function runValidation(code) {
@@ -408,6 +480,41 @@ function StaffDashboardContent() {
   }
 
   // Calculations
+  const todayWibKey = getWibDateKey(nowMs)
+  const tomorrowWibKey = getWibDateKey(nowMs + 24 * 3600 * 1000)
+  const weekEndMs = nowMs + 7 * 24 * 3600 * 1000
+
+  const todayJourneys = useMemo(() => {
+    return journeys.filter(j => {
+      const dep = j.schedules?.departure_time
+      if (!dep) return false
+      const depKey = getWibDateKey(dep)
+      const depMs = Date.parse(dep)
+      const arrMs = Date.parse(j.schedules?.arrival_time || '') || (depMs + 6 * 3600 * 1000)
+      return depKey === todayWibKey || (depMs <= nowMs && arrMs >= nowMs)
+    })
+  }, [journeys, todayWibKey, nowMs])
+
+  const visibleJourneys = useMemo(() => {
+    if (scheduleRange === 'today') return todayJourneys
+    if (scheduleRange === 'tomorrow') {
+      return journeys.filter(j => getWibDateKey(j.schedules?.departure_time) === tomorrowWibKey)
+    }
+    const startMs = nowMs - 6 * 3600 * 1000
+    return journeys.filter(j => {
+      const depMs = Date.parse(j.schedules?.departure_time || '')
+      return Number.isFinite(depMs) && depMs >= startMs && depMs <= weekEndMs
+    })
+  }, [journeys, todayJourneys, scheduleRange, tomorrowWibKey, weekEndMs, nowMs])
+
+  const bundledInfo = useMemo(() => getBundledStaffByEmail(user?.email), [user?.email])
+  const assignedTrainName = journeys[0]?.schedules?.trains?.name || bundledInfo?.trainName || ''
+  const assignedTrainNumber = journeys[0]?.schedules?.trains?.train_number || bundledInfo?.trainNumber || ''
+  const staffRoleBadge = isGate ? 'Petugas Gate' : 'Petugas Kondektur'
+  const staffAssignmentSubtitle = isGate
+    ? (stationName || bundledInfo?.stationName || 'Stasiun Gambir (GMR)')
+    : (assignedTrainName ? `KA ${assignedTrainName}${assignedTrainNumber ? ` (${assignedTrainNumber})` : ''}` : 'Kondektur Kereta Api')
+
   const ticketTotal = tickets.length
   const validatedTotal = tickets.filter(t => t.is_validated).length
   const pendingOrders = foodOrders.filter(o => o.status === 'pending' || o.status === 'confirmed').length
@@ -455,13 +562,13 @@ function StaffDashboardContent() {
     ].filter(i => i.value > 0 || counts.Eksekutif === 0)
   }, [tickets])
 
-  // Export Manifest CSV
+  // Export Passenger List CSV
   const handleExportManifestCSV = () => {
     if (!filteredTickets.length) {
-      toast.error('Tidak ada data penumpang pada manifest untuk diekspor.')
+      toast.error('Tidak ada data penumpang untuk diunduh.')
       return
     }
-    const headers = ['Nomor Tiket', 'Nama Penumpang', 'NIK / KTP', 'Nomor Kursi', 'Kelas Gerbong', 'Kereta Api', 'Rute', 'Status Boarding', 'Waktu Validasi']
+    const headers = ['Nomor Tiket', 'Nama Penumpang', 'NIK / KTP', 'Nomor Kursi', 'Kelas Gerbong', 'Kereta Api', 'Rute', 'Status Cek Tiket', 'Waktu Dicek']
     const rows = filteredTickets.map(t => [
       `"${t.ticket_number}"`,
       `"${t.passengers?.full_name || '-'}"`,
@@ -470,18 +577,18 @@ function StaffDashboardContent() {
       `"${t.seats?.carriages?.carriage_class || 'Eksekutif'}"`,
       `"${t.schedules?.trains?.name || '-'}"`,
       `"${t.schedules?.routes?.name || '-'}"`,
-      `"${t.is_validated ? 'TERVALIDASI' : 'BELUM VALIDASI'}"`,
+      `"${t.is_validated ? 'SUDAH DICEK' : 'BELUM DICEK'}"`,
       `"${t.validated_at ? new Date(t.validated_at).toLocaleString('id-ID') : '-'}"`,
     ])
     const csvContent = 'data:text/csv;charset=utf-8,\uFEFF' + [headers.join(','), ...rows.map(e => e.join(','))].join('\n')
     const encodedUri = encodeURI(csvContent)
     const link = document.createElement('a')
     link.setAttribute('href', encodedUri)
-    link.setAttribute('download', `manifest_penumpang_petugas_${formatDate(new Date()).replace(/\s+/g, '_')}.csv`)
+    link.setAttribute('download', `daftar_penumpang_${formatDate(new Date()).replace(/\s+/g, '_')}.csv`)
     document.body.appendChild(link)
     link.click()
     document.body.removeChild(link)
-    toast.success('Manifest penumpang berhasil diekspor ke CSV!')
+    toast.success('Daftar penumpang berhasil diunduh (CSV)!')
   }
 
   // Print Manifest
@@ -550,6 +657,42 @@ function StaffDashboardContent() {
   }
 
   const pendingServices = pendingOrders + pendingReports
+  const liveNotifications = useMemo(() => {
+    const orderNotifs = foodOrders
+      .filter(o => ['pending', 'confirmed', 'preparing'].includes(o.status))
+      .slice(0, 10)
+      .map(o => ({
+        id: `fo-${o.id}`,
+        title: `Pesanan Makanan · ${o.order_code}`,
+        desc: `${o.passengers?.full_name || 'Penumpang'} (Kursi ${o.seats?.seat_number || '-'}) · ${formatIDR(o.total_amount)}`,
+        time: `${formatDate(o.created_at)} · ${formatTime(o.created_at)} WIB`,
+        badge: o.status === 'pending' ? 'Baru' : 'Proses',
+        badgeBg: o.status === 'pending' ? '#fff7ed' : '#eff6ff',
+        badgeColor: o.status === 'pending' ? '#ea580c' : '#1d4ed8',
+        unread: o.status === 'pending' || o.status === 'confirmed',
+        targetTab: 'services',
+        ts: Date.parse(o.created_at || '') || 0,
+      }))
+
+    const reportNotifs = reports
+      .filter(r => ['pending', 'in_progress'].includes(r.status))
+      .slice(0, 10)
+      .map(r => ({
+        id: `rep-${r.id}`,
+        title: r.title || 'Laporan Penumpang',
+        desc: `${r.passenger_name || 'Penumpang'} · ${r.description?.slice(0, 70) || ''}`,
+        time: `${formatDate(r.created_at)} · ${formatTime(r.created_at)} WIB`,
+        badge: r.status === 'pending' ? 'Laporan Baru' : 'Ditangani',
+        badgeBg: '#fef2f2',
+        badgeColor: '#dc2626',
+        unread: r.status === 'pending',
+        targetTab: 'services',
+        ts: Date.parse(r.created_at || '') || 0,
+      }))
+
+    return [...orderNotifs, ...reportNotifs].sort((a, b) => b.ts - a.ts)
+  }, [foodOrders, reports])
+
   const menuGroups = useMemo(() => getStaffMenuGroups({
     isGate,
     ticketTotal,
@@ -560,15 +703,58 @@ function StaffDashboardContent() {
     <OperationalDashboardShell
       role={isGate ? 'gate' : 'conductor'}
       layout="topbar"
-      roleBadge={isGate ? 'Petugas Gate' : 'Petugas KA'}
-      subtitle={isGate ? `Lokasi tugas: ${stationName || 'Stasiun Gambir (GMR)'}` : (journeys[0] ? `Dinas Aktif: ${journeys[0].schedules?.trains?.name || 'Kereta Api'}` : 'Area Penugasan Awak KA')}
+      roleBadge={staffRoleBadge}
+      subtitle={staffAssignmentSubtitle}
       menuGroups={menuGroups}
       activeTab={activeTab}
       onSelectTab={selectTab}
       loading={loading}
       error={error}
       onRefresh={() => { setError(''); setLoading(true); setReloadKey(k => k + 1) }}
+      notifications={liveNotifications}
+      onNotificationClick={(n) => selectTab(n.targetTab || 'services')}
     >
+      {/* ── STAFF ROLE & ASSIGNMENT HEADER BANNER ── */}
+      <div
+        style={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '0.65rem',
+          padding: '0.85rem 1.15rem',
+          marginBottom: '1rem',
+          background: '#ffffff',
+          border: '1px solid #e2e8f0',
+          borderRadius: 12,
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
+          <span
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              padding: '0.28rem 0.7rem',
+              borderRadius: 999,
+              background: isGate ? '#eff6ff' : '#ecfdf5',
+              color: isGate ? '#1d4ed8' : '#047857',
+              fontSize: '0.76rem',
+              fontWeight: 800,
+            }}
+          >
+            {isGate ? <ShieldCheck size={14} /> : <Train size={14} />}
+            {staffRoleBadge}
+          </span>
+          <strong style={{ fontSize: '0.96rem', color: '#0f172a' }}>
+            {staffAssignmentSubtitle}
+          </strong>
+        </div>
+        <span style={{ fontSize: '0.78rem', color: '#64748b' }}>
+          {profile?.full_name || user?.email || 'Petugas Aktif'}
+        </span>
+      </div>
+
           {/* ── TAB 1: OVERVIEW ──────────────────────────────────────────────── */}
           {activeTab === 'overview' && (
             <div style={{ display: 'grid', gap: '1rem' }}>
@@ -584,10 +770,10 @@ function StaffDashboardContent() {
                 }}
               >
                 {[
-                  { label: 'Perjalanan Tugas', value: journeys.length, color: '#1a428a' },
+                  { label: 'Jadwal Hari Ini', value: todayJourneys.length, color: '#1a428a' },
                   { label: 'Total Penumpang', value: ticketTotal, color: '#0f172a' },
-                  { label: 'Boarding Tervalidasi', value: `${validatedTotal} / ${ticketTotal}`, color: '#059669' },
-                  { label: 'Pesanan Kuliner', value: pendingOrders, color: '#ea580c' },
+                  { label: 'Tiket Sudah Dicek', value: `${validatedTotal} / ${ticketTotal}`, color: '#059669' },
+                  { label: 'Pesanan Makanan', value: pendingOrders, color: '#ea580c' },
                   { label: 'Laporan Bantuan', value: pendingReports, color: '#dc2626' },
                 ].map((kpi, idx) => (
                   <div
@@ -616,16 +802,16 @@ function StaffDashboardContent() {
                 {!isGate && (
                   <>
                     <button type="button" className="rh-btn rh-btn-sm rh-btn-secondary" onClick={() => selectTab('passengers')}>
-                      <Users size={14} /> Manifest ({ticketTotal})
+                      <Users size={14} /> Daftar Penumpang ({ticketTotal})
                     </button>
                     <button type="button" className="rh-btn rh-btn-sm rh-btn-secondary" onClick={() => selectTab('journey')}>
-                      <Train size={14} /> Status Perjalanan
+                      <Train size={14} /> Status Kereta
                     </button>
                     <button type="button" className="rh-btn rh-btn-sm rh-btn-ghost" onClick={() => selectTab('services')}>
-                      <Utensils size={14} /> Layanan ({pendingServices})
+                      <Utensils size={14} /> Pesanan &amp; Bantuan ({pendingServices})
                     </button>
                     <button type="button" className="rh-btn rh-btn-sm rh-btn-secondary" onClick={handleExportManifestCSV} style={{ marginLeft: 'auto' }}>
-                      <Download size={14} /> Ekspor Manifest (CSV)
+                      <Download size={14} /> Unduh Daftar Penumpang (CSV)
                     </button>
                   </>
                 )}
@@ -633,12 +819,12 @@ function StaffDashboardContent() {
 
               {/* Visual Operational Charts Grid */}
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 1fr))', gap: '1rem' }}>
-                {/* Chart 1: Donut Boarding Progress */}
+                {/* Chart 1: Donut Ticket Check Progress */}
                 <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 12, padding: '1.25rem', display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
                   <DonutProgress
                     percent={ticketTotal ? Math.round((validatedTotal / ticketTotal) * 100) : 0}
-                    title="Laju Validasi Boarding"
-                    subtitle={`${validatedTotal} dari ${ticketTotal} tiket telah diperiksa`}
+                    title="Progres Cek Tiket"
+                    subtitle={`${validatedTotal} dari ${ticketTotal} tiket sudah dicek`}
                     color="#059669"
                   />
                 </div>
@@ -646,7 +832,7 @@ function StaffDashboardContent() {
                 {/* Chart 2: Passenger Distribution per Carriage Class */}
                 <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 12, padding: '1.25rem' }}>
                   <HorizontalBarChart
-                    title="Komposisi Kelas Kursi"
+                    title="Penumpang per Kelas"
                     items={carriageClassCounts.length > 0 ? carriageClassCounts : [
                       { label: 'Eksekutif (K1)', value: ticketTotal || 1, displayValue: `${ticketTotal} Kursi`, color: '#1a428a' }
                     ]}
@@ -656,10 +842,10 @@ function StaffDashboardContent() {
                 {/* Chart 3: Service Desk Status */}
                 <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 12, padding: '1.25rem' }}>
                   <div style={{ fontSize: '0.82rem', fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '0.75rem' }}>
-                    Status Layanan Kereta
+                    Status Pesanan &amp; Bantuan
                   </div>
                   <SegmentedStatusBar
-                    totalLabel="Layanan Restorasi & Bantuan"
+                    totalLabel="Pesanan Makanan & Bantuan"
                     totalValue={`${pendingServices} Antrean Aktif`}
                     segments={[
                       { label: 'Selesai', value: foodOrders.filter(o => o.status === 'completed').length + reports.filter(r => r.status === 'resolved').length || 1, color: '#059669' },
@@ -672,18 +858,43 @@ function StaffDashboardContent() {
 
               {/* Active Assigned Journeys List */}
               <section style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 12, overflow: 'hidden' }}>
-                <div style={{ padding: '0.85rem 1.15rem', borderBottom: '1px solid #f1f5f9', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <strong style={{ fontSize: '0.9rem', color: '#0f172a' }}>Jadwal Penugasan Hari Ini</strong>
-                  <span style={{ fontSize: '0.76rem', color: '#64748b' }}>{journeys.length} Perjalanan</span>
+                <div style={{ padding: '0.85rem 1.15rem', borderBottom: '1px solid #f1f5f9', display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '0.65rem' }}>
+                  <div>
+                    <strong style={{ fontSize: '0.9rem', color: '#0f172a' }}>
+                      {scheduleRange === 'today' ? 'Jadwal Tugas Hari Ini' : scheduleRange === 'tomorrow' ? 'Jadwal Tugas Besok' : 'Jadwal Tugas 7 Hari Ke Depan'}
+                    </strong>
+                    <span style={{ fontSize: '0.76rem', color: '#64748b', marginLeft: '0.5rem' }}>
+                      ({visibleJourneys.length} perjalanan)
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', gap: '0.3rem' }}>
+                    {[
+                      { id: 'today', label: 'Hari Ini' },
+                      { id: 'tomorrow', label: 'Besok' },
+                      { id: 'week', label: '7 Hari' },
+                    ].map(opt => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setScheduleRange(opt.id)}
+                        className={`rh-btn rh-btn-sm ${scheduleRange === opt.id ? 'rh-btn-primary' : 'rh-btn-ghost'}`}
+                        style={{ padding: '0.25rem 0.65rem', fontSize: '0.74rem' }}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
 
-                {journeys.length === 0 ? (
+                {visibleJourneys.length === 0 ? (
                   <div style={{ padding: '2rem', textAlign: 'center', color: '#64748b', fontSize: '0.86rem' }}>
-                    Belum ada jadwal perjalanan yang ditugaskan kepada akun Anda.
+                    {scheduleRange === 'today'
+                      ? 'Tidak ada jadwal keberangkatan hari ini untuk kereta tugas Anda.'
+                      : 'Belum ada jadwal perjalanan pada rentang waktu ini.'}
                   </div>
                 ) : (
                   <div>
-                    {journeys.map((j, idx) => {
+                    {visibleJourneys.map((j, idx) => {
                       const s = j.schedules
                       const countVal = j.tickets.filter(t => t.is_validated).length
                       return (
@@ -833,19 +1044,19 @@ function StaffDashboardContent() {
             </section>
           )}
 
-          {/* ── TAB 3: PASSENGER LIST (MANIFEST) ────────────────────────────── */}
+          {/* ── TAB 3: PASSENGER LIST ────────────────────────────── */}
           {activeTab === 'passengers' && (
             <section className="rh-card" style={{ padding: '1.5rem' }}>
               <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', marginBottom: '1.25rem' }}>
                 <div>
-                  <h2 className="rh-h3" style={{ margin: 0 }}>Manifest Penumpang</h2>
+                  <h2 className="rh-h3" style={{ margin: 0 }}>Daftar Penumpang</h2>
                   <p style={{ margin: '0.2rem 0 0', color: 'var(--rh-text-2)', fontSize: '0.88rem' }}>
-                    Daftar seluruh penumpang bertiket pada perjalanan kereta api yang ditugaskan kepada Anda.
+                    Daftar seluruh penumpang bertiket pada kereta yang Anda tangani.
                   </p>
                 </div>
                 <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
                   <button type="button" className="rh-btn rh-btn-sm rh-btn-primary" onClick={handleExportManifestCSV}>
-                    <Download size={14} /> Ekspor Manifest (CSV)
+                    <Download size={14} /> Unduh Daftar (CSV)
                   </button>
                   <button type="button" className="rh-btn rh-btn-sm rh-btn-secondary" onClick={handlePrintManifest}>
                     <Printer size={14} /> Cetak
@@ -873,31 +1084,31 @@ function StaffDashboardContent() {
                 </label>
 
                 <label className="rh-input-group" style={{ flex: '1 1 200px', margin: 0 }}>
-                  <span className="rh-label-text">Pilih Kereta</span>
+                  <span className="rh-label-text">Pilih Jadwal</span>
                   <select
                     className="rh-input"
                     value={passengerScheduleFilter}
                     onChange={e => setPassengerScheduleFilter(e.target.value)}
                   >
-                    <option value="all">Semua Kereta Tugas</option>
-                    {journeys.map(j => (
+                    <option value="all">Semua Jadwal</option>
+                    {visibleJourneys.map(j => (
                       <option key={j.schedule_id} value={j.schedule_id}>
-                        {j.schedules?.trains?.name} · {j.schedules?.trains?.train_number}
+                        {j.schedules?.trains?.name} · {formatDate(j.schedules?.departure_time)} {formatTime(j.schedules?.departure_time)}
                       </option>
                     ))}
                   </select>
                 </label>
 
                 <label className="rh-input-group" style={{ flex: '0 1 180px', margin: 0 }}>
-                  <span className="rh-label-text">Status Boarding</span>
+                  <span className="rh-label-text">Status Cek Tiket</span>
                   <select
                     className="rh-input"
                     value={passengerValidatedFilter}
                     onChange={e => setPassengerValidatedFilter(e.target.value)}
                   >
                     <option value="all">Semua Status</option>
-                    <option value="validated">Sudah Validasi</option>
-                    <option value="unvalidated">Belum Validasi</option>
+                    <option value="validated">Sudah Dicek</option>
+                    <option value="unvalidated">Belum Dicek</option>
                   </select>
                 </label>
               </div>
@@ -994,19 +1205,37 @@ function StaffDashboardContent() {
           {/* ── TAB 4: JOURNEY MANAGEMENT ───────────────────────────────────── */}
           {activeTab === 'journey' && (
             <section style={{ display: 'grid', gap: '1.25rem' }}>
-              <div className="rh-card" style={{ padding: '1.25rem' }}>
-                <h2 className="rh-h3" style={{ margin: 0 }}>Manajemen Status Perjalanan</h2>
-                <p style={{ margin: '0.25rem 0 0', color: 'var(--rh-text-2)', fontSize: '0.88rem' }}>
-                  Pembaruan status di halaman ini ditampilkan pada status perjalanan penumpang dan layar informasi operasional.
-                </p>
+              <div className="rh-card" style={{ padding: '1.25rem', display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem' }}>
+                <div>
+                  <h2 className="rh-h3" style={{ margin: 0 }}>Status Perjalanan Kereta</h2>
+                  <p style={{ margin: '0.25rem 0 0', color: 'var(--rh-text-2)', fontSize: '0.88rem' }}>
+                    Perbarui status keberangkatan dan kedatangan kereta agar langsung tampil ke penumpang.
+                  </p>
+                </div>
+                <div style={{ display: 'flex', gap: '0.3rem' }}>
+                  {[
+                    { id: 'today', label: 'Hari Ini' },
+                    { id: 'tomorrow', label: 'Besok' },
+                    { id: 'week', label: '7 Hari' },
+                  ].map(opt => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setScheduleRange(opt.id)}
+                      className={`rh-btn rh-btn-sm ${scheduleRange === opt.id ? 'rh-btn-primary' : 'rh-btn-ghost'}`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
               </div>
 
-              {journeys.length === 0 ? (
+              {visibleJourneys.length === 0 ? (
                 <div className="rh-card" style={{ padding: '2rem', textAlign: 'center', color: 'var(--rh-text-2)' }}>
-                  Belum ada penugasan perjalanan.
+                  Tidak ada jadwal perjalanan pada rentang waktu ini.
                 </div>
               ) : (
-                journeys.map(j => {
+                visibleJourneys.map(j => {
                   const s = j.schedules
                   const currentStatus = s?.status || 'scheduled'
                   const nextStatuses = getNextJourneyStatuses(currentStatus)
@@ -1116,182 +1345,54 @@ function StaffDashboardContent() {
             </section>
           )}
 
-          {/* ── TAB 5: ASSISTANCE REPORTS ───────────────────────────────────── */}
+          {/* ── TAB 5: SERVICES (FOOD ORDERS FIRST, THEN ASSISTANCE & LOST ITEMS) ── */}
           {activeTab === 'services' && (
-            <section className="rh-card" style={{ padding: '1.5rem' }}>
-              <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', marginBottom: '1.25rem' }}>
-                <div>
-                  <h2 className="rh-h3" style={{ margin: 0 }}>Laporan Bantuan Khusus Penumpang</h2>
-                  <p style={{ margin: '0.2rem 0 0', color: 'var(--rh-text-2)', fontSize: '0.88rem' }}>
-                    Permintaan bantuan kursi roda, lansia, ibu hamil, medis, atau kendala fasilitas di dalam gerbong.
-                  </p>
-                </div>
-                <span className="rh-badge rh-badge-secondary">{assistanceReports.length} Laporan</span>
-              </div>
-
-              {assistanceReports.length === 0 ? (
-                <div style={{ textAlign: 'center', padding: '2.5rem 1rem', color: 'var(--rh-text-2)' }}>
-                  <HelpingHand size={40} style={{ margin: '0 auto 0.75rem', opacity: 0.4 }} />
-                  <p style={{ margin: 0 }}>Tidak ada laporan bantuan yang sedang menunggu di perjalanan Anda.</p>
-                </div>
-              ) : (
-                <div style={{ display: 'grid', gap: '1rem' }}>
-                  {assistanceReports.map(rep => (
-                    <article key={rep.id} style={{ border: '1px solid var(--rh-border)', borderRadius: 12, padding: '1.15rem', background: 'var(--rh-surface)' }}>
-                      <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: '0.75rem', marginBottom: '0.5rem' }}>
-                        <div>
-                          <strong style={{ fontSize: '1rem' }}>{rep.title || 'Laporan Bantuan'}</strong>
-                          <div style={{ fontSize: '0.85rem', color: 'var(--rh-text-2)' }}>
-                            Pemohon: <b>{rep.passenger_name}</b> · Booking: <span className="rh-mono">{rep.bookings?.booking_code || '-'}</span>
-                          </div>
-                        </div>
-                        <span style={{ fontSize: '0.8rem', padding: '0.2rem 0.6rem', borderRadius: 999, fontWeight: 700, background: rep.status === 'resolved' ? 'var(--rh-success-light)' : 'var(--rh-warning-light)', color: rep.status === 'resolved' ? 'var(--rh-success)' : 'var(--rh-warning)' }}>
-                          {rep.status}
-                        </span>
-                      </div>
-
-                      <p style={{ margin: '0.5rem 0', fontSize: '0.9rem', color: 'var(--rh-text)' }}>
-                        {rep.description}
-                      </p>
-
-                      {rep.response_note && (
-                        <div style={{ background: '#fff', border: '1px solid var(--rh-border)', padding: '0.5rem 0.75rem', borderRadius: 8, fontSize: '0.82rem', marginBottom: '0.75rem' }}>
-                          <span style={{ color: 'var(--rh-primary)', fontWeight: 700 }}>Respon Petugas: </span>
-                          {rep.response_note}
-                        </div>
-                      )}
-
-                      {/* Action buttons */}
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center', borderTop: '1px solid var(--rh-border)', paddingTop: '0.75rem' }}>
-                        <input
-                          className="rh-input rh-input-sm"
-                          style={{ flex: '1 1 200px' }}
-                          placeholder="Catatan tindak lanjut…"
-                          value={reportNoteInputs[rep.id] || ''}
-                          onChange={e => setReportNoteInputs(curr => ({ ...curr, [rep.id]: e.target.value }))}
-                        />
-                        {rep.status === 'pending' && (
-                          <button type="button" className="rh-btn rh-btn-primary rh-btn-sm" onClick={() => updateReportStatus(rep.id, 'in_progress')}>
-                            Tindak Lanjuti
-                          </button>
-                        )}
-                        {rep.status !== 'resolved' && (
-                          <button type="button" className="rh-btn rh-btn-secondary rh-btn-sm" onClick={() => updateReportStatus(rep.id, 'resolved')}>
-                            Selesaikan Bantuan
-                          </button>
-                        )}
-                      </div>
-                    </article>
-                  ))}
-                </div>
-              )}
-            </section>
-          )}
-
-          {/* ── TAB 6: LOST & FOUND ─────────────────────────────────────────── */}
-          {activeTab === 'services' && (
-            <section className="rh-card" style={{ padding: '1.5rem' }}>
-              <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', marginBottom: '1.25rem' }}>
-                <div>
-                  <h2 className="rh-h3" style={{ margin: 0 }}>Lost & Found (Barang Hilang / Tertinggal)</h2>
-                  <p style={{ margin: '0.2rem 0 0', color: 'var(--rh-text-2)', fontSize: '0.88rem' }}>
-                    Daftar laporan barang penumpang yang tertinggal di gerbong atau stasiun untuk diidentifikasi petugas.
-                  </p>
-                </div>
-                <span className="rh-badge rh-badge-primary">{lostFoundReports.length} Laporan</span>
-              </div>
-
-              {lostFoundReports.length === 0 ? (
-                <div style={{ textAlign: 'center', padding: '2.5rem 1rem', color: 'var(--rh-text-2)' }}>
-                  <PackageSearch size={40} style={{ margin: '0 auto 0.75rem', opacity: 0.4 }} />
-                  <p style={{ margin: 0 }}>Belum ada laporan barang hilang di perjalanan tugas ini.</p>
-                </div>
-              ) : (
-                <div style={{ display: 'grid', gap: '1rem' }}>
-                  {lostFoundReports.map(rep => (
-                    <article key={rep.id} style={{ border: '1px solid var(--rh-border)', borderRadius: 12, padding: '1.15rem', background: 'var(--rh-surface)' }}>
-                      <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: '0.75rem', marginBottom: '0.4rem' }}>
-                        <div>
-                          <strong style={{ fontSize: '1rem' }}>{rep.title || 'Barang Tertinggal'}</strong>
-                          <div style={{ fontSize: '0.85rem', color: 'var(--rh-text-2)' }}>
-                            Pelapor: <b>{rep.passenger_name}</b> · Booking: <span className="rh-mono">{rep.bookings?.booking_code || '-'}</span>
-                          </div>
-                        </div>
-                        <span style={{ fontSize: '0.8rem', padding: '0.2rem 0.6rem', borderRadius: 999, fontWeight: 700, background: rep.status === 'resolved' ? 'var(--rh-success-light)' : 'var(--rh-warning-light)', color: rep.status === 'resolved' ? 'var(--rh-success)' : 'var(--rh-warning)' }}>
-                          {rep.status}
-                        </span>
-                      </div>
-
-                      <p style={{ margin: '0.5rem 0', fontSize: '0.9rem' }}>{rep.description}</p>
-
-                      {rep.response_note && (
-                        <div style={{ background: '#fff', border: '1px solid var(--rh-border)', padding: '0.5rem 0.75rem', borderRadius: 8, fontSize: '0.82rem', marginBottom: '0.75rem' }}>
-                          <span style={{ color: 'var(--rh-primary)', fontWeight: 700 }}>Status Penyimpanan: </span>
-                          {rep.response_note}
-                        </div>
-                      )}
-
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center', borderTop: '1px solid var(--rh-border)', paddingTop: '0.75rem' }}>
-                        <input
-                          className="rh-input rh-input-sm"
-                          style={{ flex: '1 1 200px' }}
-                          placeholder="Lokasi penyimpanan / respons (mis. disimpan di Pos Keamanan)…"
-                          value={reportNoteInputs[rep.id] || ''}
-                          onChange={e => setReportNoteInputs(curr => ({ ...curr, [rep.id]: e.target.value }))}
-                        />
-                        {rep.status !== 'resolved' && (
-                          <button type="button" className="rh-btn rh-btn-success rh-btn-sm" onClick={() => updateReportStatus(rep.id, 'resolved')}>
-                            Tandai Ditemukan & Disimpan
-                          </button>
-                        )}
-                      </div>
-                    </article>
-                  ))}
-                </div>
-              )}
-            </section>
-          )}
-
-          {/* ── TAB 7: FOOD ORDERS ─────────────────────────────────────────── */}
-          {activeTab === 'services' && (
-            <section className="rh-card" style={{ padding: '1.5rem' }}>
-              <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', marginBottom: '1.25rem' }}>
-                <div>
-                  <h2 className="rh-h3" style={{ margin: 0 }}>Pesanan Makanan di Kereta (Onboard Dining)</h2>
-                  <p style={{ margin: '0.2rem 0 0', color: 'var(--rh-text-2)', fontSize: '0.88rem' }}>
-                    Pesanan kuliner kereta dari penumpang bertiket untuk diantarkan langsung ke nomor kursi.
-                  </p>
-                </div>
-                <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
-                  <button type="button" className="rh-btn rh-btn-sm rh-btn-secondary" onClick={handleExportFoodOrdersCSV}>
-                    <Download size={14} /> Ekspor Rekap Pesanan (CSV)
-                  </button>
-                  <div style={{ display: 'flex', gap: '0.25rem' }}>
-                    {['all', 'pending', 'confirmed', 'preparing', 'on_the_way', 'completed'].map(st => (
-                      <button
-                        key={st}
-                        type="button"
-                        className={`rh-btn rh-btn-sm ${orderFilter === st ? 'rh-btn-primary' : 'rh-btn-ghost'}`}
-                        onClick={() => setOrderFilter(st)}
-                      >
-                        {st === 'all' ? 'Semua' : st.replace('_', ' ')}
-                      </button>
-                    ))}
+            <div style={{ display: 'grid', gap: '1.25rem' }}>
+              {/* 1. PESANAN MAKANAN */}
+              <section className="rh-card" style={{ padding: '1.5rem' }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', marginBottom: '1.25rem' }}>
+                  <div>
+                    <h2 className="rh-h3" style={{ margin: 0 }}>Pesanan Makanan Penumpang</h2>
+                    <p style={{ margin: '0.2rem 0 0', color: 'var(--rh-text-2)', fontSize: '0.88rem' }}>
+                      Pesanan makanan dari penumpang untuk diantarkan langsung ke nomor kursi.
+                    </p>
+                  </div>
+                  <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                    <button type="button" className="rh-btn rh-btn-sm rh-btn-secondary" onClick={handleExportFoodOrdersCSV}>
+                      <Download size={14} /> Unduh Rekap (CSV)
+                    </button>
+                    <div style={{ display: 'flex', gap: '0.25rem', flexWrap: 'wrap' }}>
+                      {[
+                        { id: 'all', label: 'Semua' },
+                        { id: 'pending', label: 'Baru' },
+                        { id: 'confirmed', label: 'Dikonfirmasi' },
+                        { id: 'preparing', label: 'Disiapkan' },
+                        { id: 'on_the_way', label: 'Diantar' },
+                        { id: 'completed', label: 'Selesai' },
+                      ].map(st => (
+                        <button
+                          key={st.id}
+                          type="button"
+                          className={`rh-btn rh-btn-sm ${orderFilter === st.id ? 'rh-btn-primary' : 'rh-btn-ghost'}`}
+                          onClick={() => setOrderFilter(st.id)}
+                        >
+                          {st.label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </div>
-              </div>
 
-              {foodOrders.length === 0 ? (
-                <div style={{ textAlign: 'center', padding: '2.5rem 1rem', color: 'var(--rh-text-2)' }}>
-                  <Utensils size={40} style={{ margin: '0 auto 0.75rem', opacity: 0.4 }} />
-                  <p style={{ margin: 0 }}>Belum ada pesanan makanan pada perjalanan yang ditugaskan.</p>
-                </div>
-              ) : (
-                <div style={{ display: 'grid', gap: '1rem' }}>
-                  {foodOrders
-                    .filter(o => orderFilter === 'all' || o.status === orderFilter)
-                    .map(order => {
-                      return (
+                {foodOrders.length === 0 ? (
+                  <div style={{ textAlign: 'center', padding: '2.5rem 1rem', color: 'var(--rh-text-2)' }}>
+                    <Utensils size={40} style={{ margin: '0 auto 0.75rem', opacity: 0.4 }} />
+                    <p style={{ margin: 0 }}>Belum ada pesanan makanan masuk untuk kereta tugas Anda.</p>
+                  </div>
+                ) : (
+                  <div style={{ display: 'grid', gap: '1rem' }}>
+                    {foodOrders
+                      .filter(o => orderFilter === 'all' || o.status === orderFilter)
+                      .map(order => (
                         <article key={order.id} style={{ border: '1px solid var(--rh-border)', borderRadius: 12, padding: '1.15rem', background: 'var(--rh-surface)' }}>
                           <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', marginBottom: '0.75rem' }}>
                             <div>
@@ -1302,7 +1403,7 @@ function StaffDashboardContent() {
                                 </span>
                               </div>
                               <span style={{ fontSize: '0.88rem', color: 'var(--rh-text-2)' }}>
-                                Penumpang: <b>{order.passengers?.full_name}</b> · Kursi: <strong style={{ color: 'var(--rh-primary)' }}>{order.seats?.seat_number || '12A'}</strong>
+                                Penumpang: <b>{order.passengers?.full_name || 'Penumpang'}</b> · Kursi: <strong style={{ color: 'var(--rh-primary)' }}>{order.seats?.seat_number || '-'}</strong>
                               </span>
                             </div>
 
@@ -1312,7 +1413,6 @@ function StaffDashboardContent() {
                             </div>
                           </div>
 
-                          {/* Order Items */}
                           <div style={{ background: '#fff', border: '1px solid var(--rh-border)', borderRadius: 8, padding: '0.65rem 0.9rem', marginBottom: '0.85rem' }}>
                             <div style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--rh-text-2)', marginBottom: '0.35rem' }}>Menu Dipesan:</div>
                             {order.food_order_items?.map((item, idx) => (
@@ -1328,7 +1428,6 @@ function StaffDashboardContent() {
                             )}
                           </div>
 
-                          {/* Progression Actions */}
                           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', justifyContent: 'flex-end' }}>
                             {order.status === 'pending' && (
                               <button type="button" className="rh-btn rh-btn-primary rh-btn-sm" onClick={() => updateOrderStatus(order.id, 'confirmed')}>
@@ -1337,26 +1436,157 @@ function StaffDashboardContent() {
                             )}
                             {order.status === 'confirmed' && (
                               <button type="button" className="rh-btn rh-btn-primary rh-btn-sm" onClick={() => updateOrderStatus(order.id, 'preparing')}>
-                                Mulai Siapkan di Restorasi
+                                Mulai Siapkan
                               </button>
                             )}
                             {order.status === 'preparing' && (
                               <button type="button" className="rh-btn rh-btn-accent rh-btn-sm" onClick={() => updateOrderStatus(order.id, 'on_the_way')}>
-                                Antar ke Kursi Penumpang
+                                Antar ke Kursi
                               </button>
                             )}
                             {order.status === 'on_the_way' && (
                               <button type="button" className="rh-btn rh-btn-success rh-btn-sm" onClick={() => updateOrderStatus(order.id, 'completed')}>
-                                Selesai Diterima Penumpang
+                                Selesai Diantar
                               </button>
                             )}
                           </div>
                         </article>
-                      )
-                    })}
+                      ))}
+                  </div>
+                )}
+              </section>
+
+              {/* 2. LAPORAN BANTUAN */}
+              <section className="rh-card" style={{ padding: '1.5rem' }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', marginBottom: '1.25rem' }}>
+                  <div>
+                    <h2 className="rh-h3" style={{ margin: 0 }}>Permintaan Bantuan Penumpang</h2>
+                    <p style={{ margin: '0.2rem 0 0', color: 'var(--rh-text-2)', fontSize: '0.88rem' }}>
+                      Permintaan bantuan kursi roda, lansia, ibu hamil, medis, atau kendala di dalam gerbong.
+                    </p>
+                  </div>
+                  <span className="rh-badge rh-badge-secondary">{assistanceReports.length} Laporan</span>
                 </div>
-              )}
-            </section>
+
+                {assistanceReports.length === 0 ? (
+                  <div style={{ textAlign: 'center', padding: '2rem 1rem', color: 'var(--rh-text-2)' }}>
+                    <HelpingHand size={36} style={{ margin: '0 auto 0.65rem', opacity: 0.4 }} />
+                    <p style={{ margin: 0 }}>Tidak ada permintaan bantuan yang menunggu.</p>
+                  </div>
+                ) : (
+                  <div style={{ display: 'grid', gap: '1rem' }}>
+                    {assistanceReports.map(rep => (
+                      <article key={rep.id} style={{ border: '1px solid var(--rh-border)', borderRadius: 12, padding: '1.15rem', background: 'var(--rh-surface)' }}>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: '0.75rem', marginBottom: '0.5rem' }}>
+                          <div>
+                            <strong style={{ fontSize: '1rem' }}>{rep.title || 'Laporan Bantuan'}</strong>
+                            <div style={{ fontSize: '0.85rem', color: 'var(--rh-text-2)' }}>
+                              Pemohon: <b>{rep.passenger_name}</b> · Booking: <span className="rh-mono">{rep.bookings?.booking_code || '-'}</span>
+                            </div>
+                          </div>
+                          <span style={{ fontSize: '0.8rem', padding: '0.2rem 0.6rem', borderRadius: 999, fontWeight: 700, background: rep.status === 'resolved' ? 'var(--rh-success-light)' : 'var(--rh-warning-light)', color: rep.status === 'resolved' ? 'var(--rh-success)' : 'var(--rh-warning)' }}>
+                            {rep.status}
+                          </span>
+                        </div>
+
+                        <p style={{ margin: '0.5rem 0', fontSize: '0.9rem', color: 'var(--rh-text)' }}>
+                          {rep.description}
+                        </p>
+
+                        {rep.response_note && (
+                          <div style={{ background: '#fff', border: '1px solid var(--rh-border)', padding: '0.5rem 0.75rem', borderRadius: 8, fontSize: '0.82rem', marginBottom: '0.75rem' }}>
+                            <span style={{ color: 'var(--rh-primary)', fontWeight: 700 }}>Respon Petugas: </span>
+                            {rep.response_note}
+                          </div>
+                        )}
+
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center', borderTop: '1px solid var(--rh-border)', paddingTop: '0.75rem' }}>
+                          <input
+                            className="rh-input rh-input-sm"
+                            style={{ flex: '1 1 200px' }}
+                            placeholder="Catatan tindak lanjut…"
+                            value={reportNoteInputs[rep.id] || ''}
+                            onChange={e => setReportNoteInputs(curr => ({ ...curr, [rep.id]: e.target.value }))}
+                          />
+                          {rep.status === 'pending' && (
+                            <button type="button" className="rh-btn rh-btn-primary rh-btn-sm" onClick={() => updateReportStatus(rep.id, 'in_progress')}>
+                              Tindak Lanjuti
+                            </button>
+                          )}
+                          {rep.status !== 'resolved' && (
+                            <button type="button" className="rh-btn rh-btn-secondary rh-btn-sm" onClick={() => updateReportStatus(rep.id, 'resolved')}>
+                              Selesaikan Bantuan
+                            </button>
+                          )}
+                        </div>
+                      </article>
+                    ))}
+                  </div>
+                )}
+              </section>
+
+              {/* 3. BARANG HILANG / TERTINGGAL */}
+              <section className="rh-card" style={{ padding: '1.5rem' }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', marginBottom: '1.25rem' }}>
+                  <div>
+                    <h2 className="rh-h3" style={{ margin: 0 }}>Barang Hilang / Tertinggal</h2>
+                    <p style={{ margin: '0.2rem 0 0', color: 'var(--rh-text-2)', fontSize: '0.88rem' }}>
+                      Daftar laporan barang penumpang yang tertinggal di gerbong atau stasiun.
+                    </p>
+                  </div>
+                  <span className="rh-badge rh-badge-primary">{lostFoundReports.length} Laporan</span>
+                </div>
+
+                {lostFoundReports.length === 0 ? (
+                  <div style={{ textAlign: 'center', padding: '2rem 1rem', color: 'var(--rh-text-2)' }}>
+                    <PackageSearch size={36} style={{ margin: '0 auto 0.65rem', opacity: 0.4 }} />
+                    <p style={{ margin: 0 }}>Belum ada laporan barang hilang.</p>
+                  </div>
+                ) : (
+                  <div style={{ display: 'grid', gap: '1rem' }}>
+                    {lostFoundReports.map(rep => (
+                      <article key={rep.id} style={{ border: '1px solid var(--rh-border)', borderRadius: 12, padding: '1.15rem', background: 'var(--rh-surface)' }}>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: '0.75rem', marginBottom: '0.4rem' }}>
+                          <div>
+                            <strong style={{ fontSize: '1rem' }}>{rep.title || 'Barang Tertinggal'}</strong>
+                            <div style={{ fontSize: '0.85rem', color: 'var(--rh-text-2)' }}>
+                              Pelapor: <b>{rep.passenger_name}</b> · Booking: <span className="rh-mono">{rep.bookings?.booking_code || '-'}</span>
+                            </div>
+                          </div>
+                          <span style={{ fontSize: '0.8rem', padding: '0.2rem 0.6rem', borderRadius: 999, fontWeight: 700, background: rep.status === 'resolved' ? 'var(--rh-success-light)' : 'var(--rh-warning-light)', color: rep.status === 'resolved' ? 'var(--rh-success)' : 'var(--rh-warning)' }}>
+                            {rep.status}
+                          </span>
+                        </div>
+
+                        <p style={{ margin: '0.5rem 0', fontSize: '0.9rem' }}>{rep.description}</p>
+
+                        {rep.response_note && (
+                          <div style={{ background: '#fff', border: '1px solid var(--rh-border)', padding: '0.5rem 0.75rem', borderRadius: 8, fontSize: '0.82rem', marginBottom: '0.75rem' }}>
+                            <span style={{ color: 'var(--rh-primary)', fontWeight: 700 }}>Status Penyimpanan: </span>
+                            {rep.response_note}
+                          </div>
+                        )}
+
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center', borderTop: '1px solid var(--rh-border)', paddingTop: '0.75rem' }}>
+                          <input
+                            className="rh-input rh-input-sm"
+                            style={{ flex: '1 1 200px' }}
+                            placeholder="Lokasi penyimpanan / respons (mis. disimpan di Pos Keamanan)…"
+                            value={reportNoteInputs[rep.id] || ''}
+                            onChange={e => setReportNoteInputs(curr => ({ ...curr, [rep.id]: e.target.value }))}
+                          />
+                          {rep.status !== 'resolved' && (
+                            <button type="button" className="rh-btn rh-btn-success rh-btn-sm" onClick={() => updateReportStatus(rep.id, 'resolved')}>
+                              Tandai Ditemukan &amp; Disimpan
+                            </button>
+                          )}
+                        </div>
+                      </article>
+                    ))}
+                  </div>
+                )}
+              </section>
+            </div>
           )}
 
           {/* ── TAB 8: NOTIFICATIONS ────────────────────────────────────────── */}
@@ -1364,9 +1594,9 @@ function StaffDashboardContent() {
             <section className="rh-card" style={{ padding: '1.5rem' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '1.25rem' }}>
                 <div>
-                  <h2 className="rh-h3" style={{ margin: 0 }}>Pemberitahuan Tugas & Protokol Dinas</h2>
+                  <h2 className="rh-h3" style={{ margin: 0 }}>Info Tugas &amp; Pengumuman</h2>
                   <p style={{ margin: '0.2rem 0 0', color: 'var(--rh-text-2)', fontSize: '0.88rem' }}>
-                    Instruksi operasional, pengumuman keselamatan PT KAI / RailHub, dan log perubahan status dinas.
+                    Catatan penting, info keselamatan, dan pemberitahuan tugas hari ini.
                   </p>
                 </div>
                 {staffNotifs.length > 0 && (

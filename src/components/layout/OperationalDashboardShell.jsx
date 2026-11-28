@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import Image from 'next/image'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
@@ -15,6 +15,7 @@ import {
   Train,
   TicketCheck,
   AlertCircle,
+  Bell,
 } from 'lucide-react'
 import LiveRoleClock from '@/components/ui/LiveRoleClock'
 import { useAuth } from '@/contexts/AuthContext'
@@ -33,12 +34,36 @@ export default function OperationalDashboardShell({
   loading = false,
   error = '',
   onRefresh = () => {},
+  notifications = [],
+  onNotificationClick = null,
   children,
 }) {
   const router = useRouter()
   const { user, profile, signOut } = useAuth()
   const { lang } = useLang()
   const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [notifOpen, setNotifOpen] = useState(false)
+  const notifRef = useRef(null)
+
+  useEffect(() => {
+    if (!notifOpen) return undefined
+    const handleOutside = (event) => {
+      if (notifRef.current && !notifRef.current.contains(event.target)) {
+        setNotifOpen(false)
+      }
+    }
+    const handleKey = (event) => {
+      if (event.key === 'Escape') setNotifOpen(false)
+    }
+    document.addEventListener('mousedown', handleOutside)
+    document.addEventListener('keydown', handleKey)
+    return () => {
+      document.removeEventListener('mousedown', handleOutside)
+      document.removeEventListener('keydown', handleKey)
+    }
+  }, [notifOpen])
+
+  const unreadCount = notifications.filter((n) => n.unread !== false).length
 
   // Close sidebar on desktop resize
   useEffect(() => {
@@ -133,8 +158,8 @@ export default function OperationalDashboardShell({
             }}
           >
             {/* Brand + Role */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexShrink: 0 }}>
-              <Link href="/" style={{ display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', minWidth: 0, flexShrink: 1 }}>
+              <Link href="/" style={{ display: 'inline-flex', alignItems: 'center', textDecoration: 'none', flexShrink: 0 }}>
                 <Image
                   src="/images/Fix logo railhub.png"
                   alt="RAILHUB"
@@ -145,18 +170,39 @@ export default function OperationalDashboardShell({
                   style={{ height: 24, width: 'auto', objectFit: 'contain', display: 'block' }}
                 />
               </Link>
-              <span
-                style={{
-                  padding: '0.2rem 0.55rem',
-                  borderRadius: 999,
-                  background: roleBg,
-                  color: roleColor,
-                  fontSize: '0.7rem',
-                  fontWeight: 700,
-                }}
-              >
-                {roleBadge}
-              </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', minWidth: 0 }}>
+                <span
+                  style={{
+                    padding: '0.22rem 0.6rem',
+                    borderRadius: 999,
+                    background: roleBg,
+                    color: roleColor,
+                    fontSize: '0.72rem',
+                    fontWeight: 800,
+                    whiteSpace: 'nowrap',
+                    flexShrink: 0,
+                  }}
+                >
+                  {roleBadge}
+                </span>
+                {subtitle && (
+                  <span
+                    className="rh-hide-mobile"
+                    title={subtitle}
+                    style={{
+                      fontSize: '0.76rem',
+                      fontWeight: 600,
+                      color: '#475569',
+                      whiteSpace: 'nowrap',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      maxWidth: 240,
+                    }}
+                  >
+                    {subtitle}
+                  </span>
+                )}
+              </div>
             </div>
 
             {/* Clean Top Navigation Tabs (Desktop) */}
@@ -219,6 +265,167 @@ export default function OperationalDashboardShell({
 
             {/* Compact Right Actions */}
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexShrink: 0 }}>
+              {/* Live Notification Bell */}
+              <div ref={notifRef} style={{ position: 'relative' }}>
+                <button
+                  type="button"
+                  onClick={() => setNotifOpen((prev) => !prev)}
+                  title="Notifikasi"
+                  aria-label={`Notifikasi (${unreadCount} baru)`}
+                  aria-expanded={notifOpen}
+                  style={{
+                    position: 'relative',
+                    border: notifOpen ? '1px solid #2563eb' : '1px solid #e2e8f0',
+                    background: notifOpen ? '#eff6ff' : '#ffffff',
+                    color: unreadCount > 0 ? '#1a428a' : '#334155',
+                    width: 34,
+                    height: 34,
+                    borderRadius: 8,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <Bell size={15} />
+                  {unreadCount > 0 && (
+                    <span
+                      style={{
+                        position: 'absolute',
+                        top: -4,
+                        right: -4,
+                        minWidth: 17,
+                        height: 17,
+                        padding: '0 4px',
+                        borderRadius: 999,
+                        background: '#dc2626',
+                        color: '#ffffff',
+                        fontSize: '0.64rem',
+                        fontWeight: 800,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        border: '2px solid #ffffff',
+                        lineHeight: 1,
+                      }}
+                    >
+                      {unreadCount > 99 ? '99+' : unreadCount}
+                    </span>
+                  )}
+                </button>
+
+                {notifOpen && (
+                  <div
+                    role="dialog"
+                    aria-label="Daftar Notifikasi"
+                    style={{
+                      position: 'absolute',
+                      top: 'calc(100% + 8px)',
+                      right: 0,
+                      width: 'min(360px, calc(100vw - 24px))',
+                      maxHeight: 420,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      background: '#ffffff',
+                      border: '1px solid #e2e8f0',
+                      borderRadius: 12,
+                      boxShadow: '0 14px 36px rgba(15, 23, 42, 0.16)',
+                      zIndex: 60,
+                      overflow: 'hidden',
+                    }}
+                  >
+                    <div
+                      style={{
+                        padding: '0.75rem 0.95rem',
+                        borderBottom: '1px solid #f1f5f9',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                      }}
+                    >
+                      <strong style={{ fontSize: '0.84rem', color: '#0f172a' }}>
+                        Notifikasi ({notifications.length})
+                      </strong>
+                      <button
+                        type="button"
+                        onClick={() => setNotifOpen(false)}
+                        aria-label="Tutup notifikasi"
+                        style={{
+                          border: 'none',
+                          background: 'transparent',
+                          color: '#64748b',
+                          cursor: 'pointer',
+                          padding: 2,
+                          display: 'inline-flex',
+                        }}
+                      >
+                        <X size={15} />
+                      </button>
+                    </div>
+
+                    <div style={{ overflowY: 'auto', maxHeight: 360 }}>
+                      {notifications.length === 0 ? (
+                        <div style={{ padding: '1.75rem 1rem', textAlign: 'center', color: '#64748b', fontSize: '0.82rem' }}>
+                          Belum ada notifikasi baru.
+                        </div>
+                      ) : (
+                        notifications.map((notif, idx) => (
+                          <button
+                            key={notif.id || idx}
+                            type="button"
+                            onClick={() => {
+                              setNotifOpen(false)
+                              if (onNotificationClick) onNotificationClick(notif)
+                              else if (notif.targetTab) onSelectTab(notif.targetTab)
+                            }}
+                            style={{
+                              width: '100%',
+                              textAlign: 'left',
+                              border: 'none',
+                              borderTop: idx > 0 ? '1px solid #f1f5f9' : 'none',
+                              background: notif.unread !== false ? '#f8fafc' : '#ffffff',
+                              padding: '0.75rem 0.95rem',
+                              cursor: 'pointer',
+                              display: 'grid',
+                              gap: '0.2rem',
+                            }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
+                              <strong style={{ fontSize: '0.8rem', color: '#0f172a' }}>{notif.title}</strong>
+                              {notif.badge && (
+                                <span
+                                  style={{
+                                    padding: '0.12rem 0.45rem',
+                                    borderRadius: 999,
+                                    background: notif.badgeBg || '#eff6ff',
+                                    color: notif.badgeColor || '#1d4ed8',
+                                    fontSize: '0.66rem',
+                                    fontWeight: 700,
+                                    whiteSpace: 'nowrap',
+                                  }}
+                                >
+                                  {notif.badge}
+                                </span>
+                              )}
+                            </div>
+                            {notif.desc && (
+                              <span style={{ fontSize: '0.76rem', color: '#475569', lineHeight: 1.35 }}>
+                                {notif.desc}
+                              </span>
+                            )}
+                            {notif.time && (
+                              <small style={{ fontSize: '0.68rem', color: '#94a3b8' }}>
+                                {notif.time}
+                              </small>
+                            )}
+                          </button>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+
               <button
                 type="button"
                 onClick={onRefresh}

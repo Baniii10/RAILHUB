@@ -1,11 +1,11 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { AlertCircle, CreditCard, Smartphone, Banknote } from 'lucide-react'
+import { AlertCircle, ClipboardList, CreditCard, Smartphone, Banknote } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { createClient } from '@/lib/supabase/client'
 import TrainWifiHub from '@/components/journey/TrainWifiHub'
-import OnboardCulinaryShowcase from '@/components/food/OnboardCulinaryShowcase'
+import OnboardCulinaryShowcase, { CULINARY_ITEMS } from '@/components/food/OnboardCulinaryShowcase'
 
 const REPORT_CATEGORIES = [
   ['assistance', 'Permintaan bantuan'],
@@ -66,7 +66,7 @@ export default function PassengerServices({ userId, bookingId: initialBookingId,
 
       let bookingQuery = supabase
         .from('bookings')
-        .select('id, booking_code, status, schedule_id, booking_seats(passenger_id, seat_id, passengers(id, full_name), seats(seat_number))')
+        .select('id, booking_code, status, schedule_id, schedules(departure_time, trains(name, train_number), routes(name)), booking_seats(passenger_id, seat_id, passengers(id, full_name), seats(seat_number))')
         .eq('user_id', userId)
         .eq('status', 'paid')
         .order('created_at', { ascending: false })
@@ -90,7 +90,7 @@ export default function PassengerServices({ userId, bookingId: initialBookingId,
         bookingQuery,
         supabase
           .from('food_products')
-          .select('id, name, description, price, food_categories(name)')
+          .select('id, sku, name, description, price, food_categories(name)')
           .eq('is_active', true)
           .order('name'),
         reportQuery,
@@ -186,13 +186,25 @@ export default function PassengerServices({ userId, bookingId: initialBookingId,
     })
   }
 
-  const selectedItems = Object.entries(quantities)
-    .filter(([, quantity]) => quantity > 0)
-    .map(([productId, quantity]) => {
-      const matchedDb = products.find(p => p.id === productId)
-      const validId = matchedDb ? matchedDb.id : (products[0]?.id || productId)
-      return { product_id: validId, quantity }
-    })
+  const selectedItems = Object.values(
+    Object.entries(quantities)
+      .filter(([, quantity]) => quantity > 0)
+      .reduce((acc, [itemKey, quantity]) => {
+        const directDb = products.find(p => p.id === itemKey)
+        const culinaryItem = CULINARY_ITEMS.find(i => i.id === itemKey)
+        const matchedDb = directDb
+          || (culinaryItem && products.find(p => p.sku === culinaryItem.sku))
+          || (culinaryItem && products.find(p => p.name.toLowerCase().includes(culinaryItem.name.toLowerCase().split(' ')[0])))
+          || products[0]
+        const validId = matchedDb?.id
+        if (!validId) return acc
+        acc[validId] = {
+          product_id: validId,
+          quantity: Math.min(10, (acc[validId]?.quantity || 0) + quantity),
+        }
+        return acc
+      }, {})
+  )
 
   const total = selectedItems.reduce((sum, item) => {
     const product = products.find(candidate => candidate.id === item.product_id)
@@ -206,11 +218,12 @@ export default function PassengerServices({ userId, bookingId: initialBookingId,
     }
     setSubmittingFood(true)
     const { error: orderError } = await createClient().rpc('create_passenger_food_order', {
-      p_booking_id: bookingId || selectedBooking.id,
-      p_passenger_id: passengerId || selectedPassengerSeat.passenger_id,
+      p_booking_id: selectedBooking.id,
+      p_passenger_id: selectedPassengerSeat.passenger_id,
       p_seat_id: selectedPassengerSeat.seat_id,
       p_items: selectedItems,
       p_note: note,
+      p_payment_method: foodPaymentMethod || 'qris',
     })
     setSubmittingFood(false)
     if (orderError) {
