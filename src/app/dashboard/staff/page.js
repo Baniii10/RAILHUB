@@ -557,8 +557,15 @@ function StaffDashboardContent() {
   }, [journeys, activeJourneys, todayJourneys, scheduleRange, tomorrowWibKey, weekEndMs, nowMs])
 
   const bundledInfo = useMemo(() => getBundledStaffByEmail(user?.email), [user?.email])
-  const assignedTrainName = journeys[0]?.schedules?.trains?.name || bundledInfo?.trainName || ''
-  const assignedTrainNumber = journeys[0]?.schedules?.trains?.train_number || bundledInfo?.trainNumber || ''
+  const primaryDutyJourney = useMemo(() => {
+    const withActivity = activeJourneys.find(j => (j.tickets?.length || 0) > 0 || (j.foodOrdersCount || 0) > 0)
+    return withActivity || activeJourneys[0] || journeys[0] || null
+  }, [activeJourneys, journeys])
+
+  const primarySchedule = primaryDutyJourney?.schedules || null
+  const assignedTrainName = primarySchedule?.trains?.name || bundledInfo?.trainName || ''
+  const assignedTrainNumber = primarySchedule?.trains?.train_number || bundledInfo?.trainNumber || ''
+  const assignedRouteName = primarySchedule?.routes?.name || bundledInfo?.routeNote || ''
   const staffRoleBadge = isGate ? 'Petugas Gate' : 'Petugas Kondektur'
   const staffDisplayName = bundledInfo?.fullName || profile?.full_name || user?.email || 'Petugas Aktif'
   const staffAssignmentSubtitle = isGate
@@ -806,62 +813,114 @@ function StaffDashboardContent() {
       notifications={liveNotifications}
       onNotificationClick={(n) => selectTab(n.targetTab || 'services')}
     >
-      {/* ── STAFF ROLE, ACCOUNT & ASSIGNMENT HEADER BANNER ── */}
+      {/* ── STAFF ROLE, ACCOUNT & SPECIFIC DUTY JOURNEY BANNER ── */}
       <div
         style={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: '0.75rem',
-          padding: '0.9rem 1.15rem',
+          display: 'grid',
+          gap: '0.6rem',
+          padding: '0.95rem 1.2rem',
           marginBottom: '1rem',
           background: '#ffffff',
           border: '1px solid #e2e8f0',
           borderRadius: 12,
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
-          <span
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 6,
-              padding: '0.28rem 0.7rem',
-              borderRadius: 999,
-              background: isGate ? '#eff6ff' : '#ecfdf5',
-              color: isGate ? '#1d4ed8' : '#047857',
-              fontSize: '0.76rem',
-              fontWeight: 800,
-            }}
-          >
-            {isGate ? <ShieldCheck size={14} /> : <Train size={14} />}
-            {staffRoleBadge}
-          </span>
-          <strong style={{ fontSize: '0.98rem', color: '#0f172a' }}>
-            {staffAssignmentSubtitle}
-          </strong>
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-          <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#334155' }}>
-            {staffDisplayName}
-          </span>
-          {user?.email && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '0.65rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
             <span
-              className="rh-mono"
               style={{
-                padding: '0.22rem 0.55rem',
-                borderRadius: 6,
-                background: '#f1f5f9',
-                border: '1px solid #cbd5e1',
-                color: '#0f172a',
-                fontSize: '0.74rem',
-                fontWeight: 700,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                padding: '0.28rem 0.7rem',
+                borderRadius: 999,
+                background: isGate ? '#eff6ff' : '#ecfdf5',
+                color: isGate ? '#1d4ed8' : '#047857',
+                fontSize: '0.76rem',
+                fontWeight: 800,
               }}
             >
-              {user.email}
+              {isGate ? <ShieldCheck size={14} /> : <Train size={14} />}
+              {staffRoleBadge}
             </span>
+            <strong style={{ fontSize: '1rem', color: '#0f172a' }}>
+              {staffAssignmentSubtitle}
+            </strong>
+            {!isGate && primarySchedule?.status && (
+              <JourneyStatus status={primarySchedule.status} />
+            )}
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+            <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#334155' }}>
+              {staffDisplayName}
+            </span>
+            {user?.email && (
+              <span
+                className="rh-mono"
+                style={{
+                  padding: '0.22rem 0.55rem',
+                  borderRadius: 6,
+                  background: '#f1f5f9',
+                  border: '1px solid #cbd5e1',
+                  color: '#0f172a',
+                  fontSize: '0.74rem',
+                  fontWeight: 700,
+                }}
+              >
+                {user.email}
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Specific Route & Departure Schedule Strip */}
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            gap: '0.6rem 1.25rem',
+            paddingTop: '0.55rem',
+            borderTop: '1px solid #f1f5f9',
+            fontSize: '0.82rem',
+            color: '#334155',
+          }}
+        >
+          {isGate ? (
+            <>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                <MapPin size={14} color="#1a428a" />
+                <span>Lokasi Tugas: <strong>{staffAssignmentSubtitle}</strong></span>
+              </span>
+              {bundledInfo?.routeNote && (
+                <span style={{ color: '#64748b' }}>Area: {bundledInfo.routeNote}</span>
+              )}
+            </>
+          ) : (
+            <>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                <MapPin size={14} color="#1a428a" />
+                <span>Rute Tugas: <strong>{assignedRouteName || 'Menunggu penugasan rute'}</strong></span>
+              </span>
+              {primarySchedule?.departure_time ? (
+                <>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    <CalendarDays size={14} color="#1a428a" />
+                    <span>Tanggal: <strong>{formatDate(primarySchedule.departure_time)}</strong></span>
+                  </span>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    <Clock3 size={14} color="#059669" />
+                    <span>
+                      Berangkat <strong style={{ color: '#0f172a' }}>{formatTime(primarySchedule.departure_time)} WIB</strong>
+                      {primarySchedule.arrival_time ? ` → Tiba ${formatTime(primarySchedule.arrival_time)} WIB` : ''}
+                    </span>
+                  </span>
+                </>
+              ) : (
+                <span style={{ color: '#64748b' }}>Belum ada jam keberangkatan terdekat</span>
+              )}
+            </>
           )}
         </div>
       </div>
