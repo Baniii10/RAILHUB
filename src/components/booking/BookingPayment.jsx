@@ -197,6 +197,13 @@ export default function BookingPayment({ bookingId }) {
     }
 
     toast.success('Pembayaran simulasi berhasil. Tiket digital telah diterbitkan.')
+    if (booking?.schedule_id) {
+      fetch('/api/staff/sync-assignment', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ scheduleId: booking.schedule_id }),
+      }).catch(() => {})
+    }
     setBooking(prev => prev ? ({ ...prev, status: 'paid' }) : null)
     setPayment(prev => prev ? ({ ...prev, status: 'confirmed', confirmed_at: new Date().toISOString() }) : null)
     setProcessing(false)

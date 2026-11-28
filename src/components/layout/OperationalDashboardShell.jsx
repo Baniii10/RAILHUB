@@ -245,7 +245,34 @@ export default function OperationalDashboardShell({
             </nav>
 
             {/* Compact Right Actions */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexShrink: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexShrink: 0 }}>
+              {/* Active Account Chip */}
+              {user?.email && (
+                <span
+                  className="rh-hide-mobile"
+                  title={`Login sebagai ${userName} (${user.email})`}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.35rem',
+                    padding: '0.28rem 0.6rem',
+                    borderRadius: 8,
+                    background: '#f8fafc',
+                    border: '1px solid #e2e8f0',
+                    color: '#334155',
+                    fontSize: '0.73rem',
+                    fontWeight: 700,
+                    maxWidth: 190,
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  <span style={{ width: 7, height: 7, borderRadius: '50%', background: '#10b981', flexShrink: 0 }} />
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{user.email}</span>
+                </span>
+              )}
+
               {/* Live Notification Bell */}
               <div ref={notifRef} style={{ position: 'relative' }}>
                 <button

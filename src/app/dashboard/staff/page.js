@@ -123,7 +123,7 @@ function StaffDashboardContent() {
   const [foodOrders, setFoodOrders] = useState([])
   const [reports, setReports] = useState([])
   const [loading, setLoading] = useState(true)
-  const [hasLoaded, setHasLoaded] = useState(false)
+  const hasLoadedRef = useRef(false)
   const [error, setError] = useState('')
   const [reloadKey, setReloadKey] = useState(0)
 
@@ -132,7 +132,7 @@ function StaffDashboardContent() {
   const [validation, setValidation] = useState(null)
   const [validating, setValidating] = useState(false)
   const validatingRef = useRef(false)
-  const syncedStaffRef = useRef(false)
+  const syncPromiseRef = useRef({ userId: null, promise: null })
   const [recentValidations, setRecentValidations] = useState([])
 
   // Journey status update state
@@ -142,7 +142,7 @@ function StaffDashboardContent() {
 
   // Passenger list filters & schedule range
   const [nowMs, setNowMs] = useState(() => Date.now())
-  const [scheduleRange, setScheduleRange] = useState('today')
+  const [scheduleRange, setScheduleRange] = useState('active')
   const [passengerSearch, setPassengerSearch] = useState('')
   const [passengerScheduleFilter, setPassengerScheduleFilter] = useState('all')
   const [passengerValidatedFilter, setPassengerValidatedFilter] = useState('all')
@@ -193,32 +193,44 @@ function StaffDashboardContent() {
   // Load operational data
   const loadStaffData = useCallback(async () => {
     if (!user || (profile?.role !== 'conductor' && profile?.role !== 'gate' && profile?.role !== 'staff' && !profile?.staff_type)) return
-    if (!hasLoaded) setLoading(true)
+    if (!hasLoadedRef.current) setLoading(true)
     setError('')
     const supabase = createClient()
 
     try {
       if (isGate) {
+        const bundledGate = getBundledStaffByEmail(user.email)
         const { data: station } = profile?.station_id
           ? await supabase.from('stations').select('name, code').eq('id', profile.station_id).maybeSingle()
           : { data: null }
-        setStationName(station ? `${station.name} (${station.code})` : user.email === 'gate.gambir@railhub.id' ? 'Stasiun Gambir (GMR)' : 'Stasiun belum ditetapkan')
+        setStationName(
+          station
+            ? `${station.name} (${station.code})`
+            : bundledGate?.stationName
+              ? `${bundledGate.stationName} (${bundledGate.stationCode || '-'})`
+              : 'Stasiun belum ditetapkan'
+        )
         setJourneys([])
         setTickets([])
         setFoodOrders([])
         setReports([])
         setLoading(false)
-        setHasLoaded(true)
+        hasLoadedRef.current = true
         return
       }
-      // 0. Ensure real DB staff_assignments exist for this conductor's train (so RLS allows food_orders & updates)
-      if (!syncedStaffRef.current && user?.id && user?.email) {
-        syncedStaffRef.current = true
-        await fetch('/api/staff/sync-assignment', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ staffId: user.id, staffEmail: user.email }),
-        }).catch(() => {})
+      // 0. Ensure real DB staff_assignments exist for this conductor's train (all concurrent callers await the same promise!)
+      if (user?.id && user?.email) {
+        if (syncPromiseRef.current.userId !== user.id || !syncPromiseRef.current.promise) {
+          syncPromiseRef.current = {
+            userId: user.id,
+            promise: fetch('/api/staff/sync-assignment', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ staffId: user.id, staffEmail: user.email }),
+            }).catch(() => null),
+          }
+        }
+        await syncPromiseRef.current.promise
       }
 
       // 1. Fetch staff assignments
@@ -277,7 +289,7 @@ function StaffDashboardContent() {
         setFoodOrders([])
         setReports([])
         setLoading(false)
-        setHasLoaded(true)
+        hasLoadedRef.current = true
         return
       }
 
@@ -329,6 +341,7 @@ function StaffDashboardContent() {
       }
 
       const fetchedTickets = ticketRes.data || []
+      const fetchedOrders = foodRes.data || []
       const latestUpdates = {}
       for (const update of updateRes.data || []) {
         if (!latestUpdates[update.schedule_id]) latestUpdates[update.schedule_id] = update
@@ -337,19 +350,20 @@ function StaffDashboardContent() {
       setJourneys(assignments.map(assignment => ({
         ...assignment,
         tickets: fetchedTickets.filter(ticket => ticket.schedule_id === assignment.schedule_id),
+        foodOrdersCount: fetchedOrders.filter(order => order.schedule_id === assignment.schedule_id && order.status !== 'completed' && order.status !== 'cancelled').length,
         latestUpdate: latestUpdates[assignment.schedule_id] || null,
       })))
 
       setTickets(fetchedTickets)
-      setFoodOrders(foodRes.data || [])
+      setFoodOrders(fetchedOrders)
       setReports(reportRes.data || [])
     } catch (err) {
       setError(`Gagal memuat data operasional petugas: ${err.message || 'Terjadi kesalahan'}`)
     } finally {
       setLoading(false)
-      setHasLoaded(true)
+      hasLoadedRef.current = true
     }
-  }, [user, profile, isGate, hasLoaded])
+  }, [user, profile, isGate])
 
   useEffect(() => {
     let active = true
@@ -507,7 +521,30 @@ function StaffDashboardContent() {
     })
   }, [journeys, todayWibKey, nowMs])
 
+  const activeJourneys = useMemo(() => {
+    const startMs = nowMs - 6 * 3600 * 1000
+    const prioritized = journeys.filter(j => {
+      const dep = j.schedules?.departure_time
+      if (!dep) return false
+      const depKey = getWibDateKey(dep)
+      const depMs = Date.parse(dep)
+      const arrMs = Date.parse(j.schedules?.arrival_time || '') || (depMs + 6 * 3600 * 1000)
+      const isTodayOrRunning = depKey === todayWibKey || (depMs <= nowMs && arrMs >= nowMs)
+      const hasActivity = (j.tickets?.length || 0) > 0 || (j.foodOrdersCount || 0) > 0
+      return isTodayOrRunning || (hasActivity && depMs >= startMs)
+    })
+    if (prioritized.length > 0) return prioritized
+    // If nothing today and no booked upcoming trips, show up to next 3 upcoming trips so staff sees their next shift
+    return journeys
+      .filter(j => {
+        const depMs = Date.parse(j.schedules?.departure_time || '')
+        return Number.isFinite(depMs) && depMs >= startMs
+      })
+      .slice(0, 3)
+  }, [journeys, todayWibKey, nowMs])
+
   const visibleJourneys = useMemo(() => {
+    if (scheduleRange === 'active') return activeJourneys
     if (scheduleRange === 'today') return todayJourneys
     if (scheduleRange === 'tomorrow') {
       return journeys.filter(j => getWibDateKey(j.schedules?.departure_time) === tomorrowWibKey)
@@ -517,14 +554,15 @@ function StaffDashboardContent() {
       const depMs = Date.parse(j.schedules?.departure_time || '')
       return Number.isFinite(depMs) && depMs >= startMs && depMs <= weekEndMs
     })
-  }, [journeys, todayJourneys, scheduleRange, tomorrowWibKey, weekEndMs, nowMs])
+  }, [journeys, activeJourneys, todayJourneys, scheduleRange, tomorrowWibKey, weekEndMs, nowMs])
 
   const bundledInfo = useMemo(() => getBundledStaffByEmail(user?.email), [user?.email])
   const assignedTrainName = journeys[0]?.schedules?.trains?.name || bundledInfo?.trainName || ''
   const assignedTrainNumber = journeys[0]?.schedules?.trains?.train_number || bundledInfo?.trainNumber || ''
   const staffRoleBadge = isGate ? 'Petugas Gate' : 'Petugas Kondektur'
+  const staffDisplayName = bundledInfo?.fullName || profile?.full_name || user?.email || 'Petugas Aktif'
   const staffAssignmentSubtitle = isGate
-    ? (stationName || bundledInfo?.stationName || 'Stasiun Gambir (GMR)')
+    ? (stationName || (bundledInfo?.stationName ? `${bundledInfo.stationName} (${bundledInfo.stationCode || '-'})` : 'Stasiun belum ditetapkan'))
     : (assignedTrainName ? `KA ${assignedTrainName}${assignedTrainNumber ? ` (${assignedTrainNumber})` : ''}` : 'Kondektur Kereta Api')
 
   const ticketTotal = tickets.length
@@ -766,15 +804,15 @@ function StaffDashboardContent() {
       notifications={liveNotifications}
       onNotificationClick={(n) => selectTab(n.targetTab || 'services')}
     >
-      {/* ── STAFF ROLE & ASSIGNMENT HEADER BANNER ── */}
+      {/* ── STAFF ROLE, ACCOUNT & ASSIGNMENT HEADER BANNER ── */}
       <div
         style={{
           display: 'flex',
           flexWrap: 'wrap',
           alignItems: 'center',
           justifyContent: 'space-between',
-          gap: '0.65rem',
-          padding: '0.85rem 1.15rem',
+          gap: '0.75rem',
+          padding: '0.9rem 1.15rem',
           marginBottom: '1rem',
           background: '#ffffff',
           border: '1px solid #e2e8f0',
@@ -798,13 +836,32 @@ function StaffDashboardContent() {
             {isGate ? <ShieldCheck size={14} /> : <Train size={14} />}
             {staffRoleBadge}
           </span>
-          <strong style={{ fontSize: '0.96rem', color: '#0f172a' }}>
+          <strong style={{ fontSize: '0.98rem', color: '#0f172a' }}>
             {staffAssignmentSubtitle}
           </strong>
         </div>
-        <span style={{ fontSize: '0.78rem', color: '#64748b' }}>
-          {profile?.full_name || user?.email || 'Petugas Aktif'}
-        </span>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+          <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#334155' }}>
+            {staffDisplayName}
+          </span>
+          {user?.email && (
+            <span
+              className="rh-mono"
+              style={{
+                padding: '0.22rem 0.55rem',
+                borderRadius: 6,
+                background: '#f1f5f9',
+                border: '1px solid #cbd5e1',
+                color: '#0f172a',
+                fontSize: '0.74rem',
+                fontWeight: 700,
+              }}
+            >
+              {user.email}
+            </span>
+          )}
+        </div>
       </div>
 
           {/* ── TAB 1: OVERVIEW ──────────────────────────────────────────────── */}
@@ -822,10 +879,10 @@ function StaffDashboardContent() {
                 }}
               >
                 {[
-                  { label: 'Jadwal Hari Ini', value: todayJourneys.length, color: '#1a428a' },
+                  { label: 'Jadwal Aktif', value: activeJourneys.length, color: '#1a428a' },
                   { label: 'Total Penumpang', value: ticketTotal, color: '#0f172a' },
                   { label: 'Tiket Sudah Dicek', value: `${validatedTotal} / ${ticketTotal}`, color: '#059669' },
-                  { label: 'Pesanan Makanan', value: pendingOrders, color: '#ea580c' },
+                  { label: 'Pesanan Makanan', value: pendingOrders, color: pendingOrders > 0 ? '#dc2626' : '#ea580c' },
                   { label: 'Laporan Bantuan', value: pendingReports, color: '#dc2626' },
                 ].map((kpi, idx) => (
                   <div
@@ -913,14 +970,21 @@ function StaffDashboardContent() {
                 <div style={{ padding: '0.85rem 1.15rem', borderBottom: '1px solid #f1f5f9', display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '0.65rem' }}>
                   <div>
                     <strong style={{ fontSize: '0.9rem', color: '#0f172a' }}>
-                      {scheduleRange === 'today' ? 'Jadwal Tugas Hari Ini' : scheduleRange === 'tomorrow' ? 'Jadwal Tugas Besok' : 'Jadwal Tugas 7 Hari Ke Depan'}
+                      {scheduleRange === 'active'
+                        ? 'Jadwal Tugas Aktif & Terdekat'
+                        : scheduleRange === 'today'
+                          ? 'Jadwal Tugas Hari Ini'
+                          : scheduleRange === 'tomorrow'
+                            ? 'Jadwal Tugas Besok'
+                            : 'Jadwal Tugas 7 Hari Ke Depan'}
                     </strong>
                     <span style={{ fontSize: '0.76rem', color: '#64748b', marginLeft: '0.5rem' }}>
                       ({visibleJourneys.length} perjalanan)
                     </span>
                   </div>
-                  <div style={{ display: 'flex', gap: '0.3rem' }}>
+                  <div style={{ display: 'flex', gap: '0.3rem', flexWrap: 'wrap' }}>
                     {[
+                      { id: 'active', label: 'Aktif & Terdekat' },
                       { id: 'today', label: 'Hari Ini' },
                       { id: 'tomorrow', label: 'Besok' },
                       { id: 'week', label: '7 Hari' },
@@ -941,7 +1005,7 @@ function StaffDashboardContent() {
                 {visibleJourneys.length === 0 ? (
                   <div style={{ padding: '2rem', textAlign: 'center', color: '#64748b', fontSize: '0.86rem' }}>
                     {scheduleRange === 'today'
-                      ? 'Tidak ada jadwal keberangkatan hari ini untuk kereta tugas Anda.'
+                      ? 'Tidak ada jadwal keberangkatan hari ini untuk kereta tugas Anda. Cek tab "Aktif & Terdekat" atau "Besok".'
                       : 'Belum ada jadwal perjalanan pada rentang waktu ini.'}
                   </div>
                 ) : (
@@ -949,6 +1013,7 @@ function StaffDashboardContent() {
                     {visibleJourneys.map((j, idx) => {
                       const s = j.schedules
                       const countVal = j.tickets.filter(t => t.is_validated).length
+                      const hasPax = j.tickets.length > 0
                       return (
                         <div
                           key={j.id}
@@ -960,6 +1025,8 @@ function StaffDashboardContent() {
                             gap: '0.75rem',
                             padding: '0.85rem 1.15rem',
                             borderTop: idx > 0 ? '1px solid #f1f5f9' : 'none',
+                            borderLeft: hasPax ? '4px solid #10b981' : '4px solid transparent',
+                            background: hasPax ? '#f0fdf4' : '#ffffff',
                           }}
                         >
                           <div>
@@ -967,6 +1034,24 @@ function StaffDashboardContent() {
                               <strong style={{ fontSize: '0.92rem', color: '#0f172a' }}>{s?.trains?.name}</strong>
                               <span style={{ fontSize: '0.74rem', color: '#64748b' }}>{s?.trains?.train_number}</span>
                               <JourneyStatus status={s?.status} />
+                              {j.foodOrdersCount > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => selectTab('services')}
+                                  style={{
+                                    border: 'none',
+                                    background: '#dc2626',
+                                    color: '#ffffff',
+                                    borderRadius: 999,
+                                    padding: '0.15rem 0.55rem',
+                                    fontSize: '0.7rem',
+                                    fontWeight: 800,
+                                    cursor: 'pointer',
+                                  }}
+                                >
+                                  {j.foodOrdersCount} Pesanan Makanan
+                                </button>
+                              )}
                             </div>
                             <div style={{ fontSize: '0.78rem', color: '#64748b', marginTop: 2 }}>
                               {s?.routes?.name} · {formatTime(s?.departure_time)} WIB ({formatDate(s?.departure_time)})
@@ -974,8 +1059,8 @@ function StaffDashboardContent() {
                           </div>
 
                           <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-                            <span style={{ fontSize: '0.76rem', color: '#64748b' }}>
-                              Validasi: <strong>{countVal} / {j.tickets.length}</strong>
+                            <span style={{ fontSize: '0.76rem', color: hasPax ? '#047857' : '#64748b', fontWeight: hasPax ? 700 : 400 }}>
+                              Dicek: <strong>{countVal} / {j.tickets.length}</strong>
                             </span>
                             <button
                               type="button"
@@ -1264,8 +1349,9 @@ function StaffDashboardContent() {
                     Perbarui status keberangkatan dan kedatangan kereta agar langsung tampil ke penumpang.
                   </p>
                 </div>
-                <div style={{ display: 'flex', gap: '0.3rem' }}>
+                <div style={{ display: 'flex', gap: '0.3rem', flexWrap: 'wrap' }}>
                   {[
+                    { id: 'active', label: 'Aktif & Terdekat' },
                     { id: 'today', label: 'Hari Ini' },
                     { id: 'tomorrow', label: 'Besok' },
                     { id: 'week', label: '7 Hari' },

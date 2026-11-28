@@ -317,7 +317,9 @@ export function getBundledStaffForTrain(trainName) {
 // Helper to find pre-bundled staff by email (supports j01-j25@gmail.com and petugas.*@railhub.id aliases)
 const LEGACY_EMAIL_TO_NUM = {
   'petugas.argobromo@railhub.id': '02',
+  'staff@railhub.com': '02',
   'petugas.parahyangan@railhub.id': '05',
+  'kondektur.parahyangan@railhub.id': '05',
   'petugas.argowilis@railhub.id': '07',
   'petugas.taksaka@railhub.id': '19',
   'petugas.turangga@railhub.id': '20',
