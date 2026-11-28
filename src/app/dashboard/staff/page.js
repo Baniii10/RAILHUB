@@ -41,6 +41,7 @@ import { useAuth } from '@/contexts/AuthContext'
 import { createClient } from '@/lib/supabase/client'
 import { getJourneyStatusLabel, getNextJourneyStatuses, JOURNEY_STATUSES } from '@/lib/operations/journey-status'
 import { formatDate, formatIDR, formatTime } from '@/lib/utils/formatters'
+import { exportStyledExcel } from '@/lib/utils/exportReport'
 import { getBundledStaffByEmail } from '@/lib/data/staffAccounts'
 
 const STATUS_COLORS = {
@@ -562,41 +563,57 @@ function StaffDashboardContent() {
     ].filter(i => i.value > 0 || counts.Eksekutif === 0)
   }, [tickets])
 
-  // Export Passenger List CSV
+  // Export Passenger List Excel Report
   const handleExportManifestCSV = () => {
     if (!filteredTickets.length) {
       toast.error('Tidak ada data penumpang untuk diunduh.')
       return
     }
-    const headers = ['Nomor Tiket', 'Nama Penumpang', 'NIK / KTP', 'Nomor Kursi', 'Kelas Gerbong', 'Kereta Api', 'Rute', 'Status Cek Tiket', 'Waktu Dicek']
-    const rows = filteredTickets.map(t => [
-      `"${t.ticket_number}"`,
-      `"${t.passengers?.full_name || '-'}"`,
-      `"${t.passengers?.id_card_number || t.passengers?.identity_number || '-'}"`,
-      `"${t.seats?.seat_number || '-'}"`,
-      `"${t.seats?.carriages?.carriage_class || 'Eksekutif'}"`,
-      `"${t.schedules?.trains?.name || '-'}"`,
-      `"${t.schedules?.routes?.name || '-'}"`,
-      `"${t.is_validated ? 'SUDAH DICEK' : 'BELUM DICEK'}"`,
-      `"${t.validated_at ? new Date(t.validated_at).toLocaleString('id-ID') : '-'}"`,
-    ])
-    const csvContent = 'data:text/csv;charset=utf-8,\uFEFF' + [headers.join(','), ...rows.map(e => e.join(','))].join('\n')
-    const encodedUri = encodeURI(csvContent)
-    const link = document.createElement('a')
-    link.setAttribute('href', encodedUri)
-    link.setAttribute('download', `daftar_penumpang_${formatDate(new Date()).replace(/\s+/g, '_')}.csv`)
-    document.body.appendChild(link)
-    link.click()
-    document.body.removeChild(link)
-    toast.success('Daftar penumpang berhasil diunduh (CSV)!')
+    const checkedCount = filteredTickets.filter(t => t.is_validated).length
+    exportStyledExcel({
+      filename: `daftar_penumpang_${formatDate(new Date()).replace(/\s+/g, '_')}`,
+      sheetName: 'Daftar Penumpang',
+      title: `Daftar Penumpang — ${staffAssignmentSubtitle}`,
+      subtitle: 'Rekap penumpang bertiket pada kereta yang ditugaskan',
+      exportedBy: `${profile?.full_name || user?.email || 'Petugas'} (${staffRoleBadge})`,
+      metadata: [
+        ['Kereta / Lokasi', staffAssignmentSubtitle],
+        ['Tiket Sudah Dicek', `${checkedCount} dari ${filteredTickets.length} penumpang`],
+      ],
+      columns: [
+        { label: 'No', align: 'center', format: 'number' },
+        { label: 'Nomor Tiket' },
+        { label: 'Nama Penumpang' },
+        { label: 'NIK / KTP' },
+        { label: 'Nomor Kursi', align: 'center' },
+        { label: 'Kelas Gerbong' },
+        { label: 'Kereta Api' },
+        { label: 'Rute' },
+        { label: 'Status Cek Tiket', format: 'status' },
+        { label: 'Waktu Dicek' },
+      ],
+      rows: filteredTickets.map((t, idx) => [
+        idx + 1,
+        t.ticket_number || '-',
+        t.passengers?.full_name || '-',
+        t.passengers?.id_card_number || t.passengers?.identity_number || '-',
+        t.seats?.seat_number || '-',
+        t.seats?.carriages?.carriage_class || 'Eksekutif',
+        t.schedules?.trains?.name || '-',
+        t.schedules?.routes?.name || '-',
+        t.is_validated ? 'SUDAH DICEK' : 'BELUM DICEK',
+        t.validated_at ? new Date(t.validated_at).toLocaleString('id-ID') : '-',
+      ]),
+    })
+    toast.success('Daftar penumpang berhasil diunduh (Excel)!')
   }
 
-  // Print Manifest
+  // Print Passenger List
   const handlePrintManifest = () => {
     window.print()
   }
 
-  // Export Validation History CSV
+  // Export Validation History Excel Report
   const handleExportValidationCSV = () => {
     const list = recentValidations.length > 0 ? recentValidations : tickets.filter(t => t.is_validated).map(t => ({
       ticket_number: t.ticket_number,
@@ -607,53 +624,77 @@ function StaffDashboardContent() {
     }))
 
     if (!list.length) {
-      toast.error('Belum ada riwayat validasi tiket pada sesi ini.')
+      toast.error('Belum ada riwayat cek tiket pada sesi ini.')
       return
     }
-    const headers = ['Nomor Tiket', 'Nama Penumpang', 'Nomor Kursi', 'Waktu Validasi', 'Status']
-    const rows = list.map(rv => [
-      `"${rv.ticket_number}"`,
-      `"${rv.passenger_name}"`,
-      `"${rv.seat_number}"`,
-      `"${new Date(rv.validated_at).toLocaleString('id-ID')}"`,
-      `"${rv.success ? 'BERHASIL' : 'GAGAL'}"`,
-    ])
-    const csvContent = 'data:text/csv;charset=utf-8,\uFEFF' + [headers.join(','), ...rows.map(e => e.join(','))].join('\n')
-    const encodedUri = encodeURI(csvContent)
-    const link = document.createElement('a')
-    link.setAttribute('href', encodedUri)
-    link.setAttribute('download', `log_validasi_tiket_${Date.now()}.csv`)
-    document.body.appendChild(link)
-    link.click()
-    document.body.removeChild(link)
-    toast.success('Riwayat validasi tiket berhasil diekspor ke CSV!')
+    exportStyledExcel({
+      filename: `riwayat_cek_tiket_${Date.now()}`,
+      sheetName: 'Riwayat Cek Tiket',
+      title: `Riwayat Cek Tiket — ${staffAssignmentSubtitle}`,
+      subtitle: 'Catatan pemeriksaan tiket QR Code penumpang',
+      exportedBy: `${profile?.full_name || user?.email || 'Petugas'} (${staffRoleBadge})`,
+      columns: [
+        { label: 'No', align: 'center', format: 'number' },
+        { label: 'Nomor Tiket' },
+        { label: 'Nama Penumpang' },
+        { label: 'Nomor Kursi', align: 'center' },
+        { label: 'Waktu Dicek' },
+        { label: 'Status', format: 'status' },
+      ],
+      rows: list.map((rv, idx) => [
+        idx + 1,
+        rv.ticket_number || '-',
+        rv.passenger_name || '-',
+        rv.seat_number || '-',
+        new Date(rv.validated_at).toLocaleString('id-ID'),
+        rv.success ? 'BERHASIL' : 'GAGAL',
+      ]),
+    })
+    toast.success('Riwayat cek tiket berhasil diunduh (Excel)!')
   }
 
-  // Export Food Orders CSV
+  // Export Food Orders Excel Report
   const handleExportFoodOrdersCSV = () => {
     if (!foodOrders.length) {
-      toast.error('Belum ada pesanan makanan untuk diekspor.')
+      toast.error('Belum ada pesanan makanan untuk diunduh.')
       return
     }
-    const headers = ['Kode Pesanan', 'Nama Penumpang', 'Nomor Kursi', 'Total (IDR)', 'Status', 'Catatan', 'Waktu']
-    const rows = foodOrders.map(o => [
-      `"${o.order_code}"`,
-      `"${o.passengers?.full_name || '-'}"`,
-      `"${o.seats?.seat_number || '-'}"`,
-      o.total_amount,
-      `"${o.status}"`,
-      `"${(o.note || '').replace(/"/g, '""')}"`,
-      `"${new Date(o.created_at).toLocaleString('id-ID')}"`,
-    ])
-    const csvContent = 'data:text/csv;charset=utf-8,\uFEFF' + [headers.join(','), ...rows.map(e => e.join(','))].join('\n')
-    const encodedUri = encodeURI(csvContent)
-    const link = document.createElement('a')
-    link.setAttribute('href', encodedUri)
-    link.setAttribute('download', `rekap_pesanan_kuliner_${Date.now()}.csv`)
-    document.body.appendChild(link)
-    link.click()
-    document.body.removeChild(link)
-    toast.success('Rekap pesanan kuliner berhasil diekspor ke CSV!')
+    const totalFoodAmount = foodOrders.reduce((sum, o) => sum + Number(o.total_amount || 0), 0)
+    exportStyledExcel({
+      filename: `rekap_pesanan_makanan_${Date.now()}`,
+      sheetName: 'Pesanan Makanan',
+      title: `Rekap Pesanan Makanan — ${staffAssignmentSubtitle}`,
+      subtitle: 'Daftar pesanan makanan dan minuman penumpang ke kursi',
+      exportedBy: `${profile?.full_name || user?.email || 'Petugas'} (${staffRoleBadge})`,
+      metadata: [
+        ['Total Pesanan', `${foodOrders.length} pesanan`],
+        ['Total Nilai', formatIDR(totalFoodAmount)],
+      ],
+      columns: [
+        { label: 'No', align: 'center', format: 'number' },
+        { label: 'Kode Pesanan' },
+        { label: 'Nama Penumpang' },
+        { label: 'Nomor Kursi', align: 'center' },
+        { label: 'Menu Dipesan' },
+        { label: 'Total (IDR)', format: 'currency' },
+        { label: 'Status', format: 'status' },
+        { label: 'Catatan' },
+        { label: 'Waktu Pesan' },
+      ],
+      rows: foodOrders.map((o, idx) => [
+        idx + 1,
+        o.order_code || '-',
+        o.passengers?.full_name || '-',
+        o.seats?.seat_number || '-',
+        o.food_order_items?.map(it => `${it.food_products?.name || 'Menu'} x${it.quantity}`).join(', ') || '-',
+        Number(o.total_amount || 0),
+        o.status || '-',
+        o.note || '-',
+        new Date(o.created_at).toLocaleString('id-ID'),
+      ]),
+      summaryRow: ['', '', '', '', 'TOTAL PESANAN', totalFoodAmount, '', '', ''],
+    })
+    toast.success('Rekap pesanan makanan berhasil diunduh (Excel)!')
   }
 
   const pendingServices = pendingOrders + pendingReports
@@ -811,7 +852,7 @@ function StaffDashboardContent() {
                       <Utensils size={14} /> Pesanan &amp; Bantuan ({pendingServices})
                     </button>
                     <button type="button" className="rh-btn rh-btn-sm rh-btn-secondary" onClick={handleExportManifestCSV} style={{ marginLeft: 'auto' }}>
-                      <Download size={14} /> Unduh Daftar Penumpang (CSV)
+                      <Download size={14} /> Unduh Daftar Penumpang (Excel)
                     </button>
                   </>
                 )}
@@ -961,7 +1002,7 @@ function StaffDashboardContent() {
                   </p>
                 </div>
                 <button type="button" className="rh-btn rh-btn-sm rh-btn-secondary" onClick={handleExportValidationCSV}>
-                  <Download size={14} /> Ekspor Riwayat Validasi (CSV)
+                  <Download size={14} /> Unduh Riwayat Cek Tiket (Excel)
                 </button>
               </div>
 
@@ -1056,7 +1097,7 @@ function StaffDashboardContent() {
                 </div>
                 <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
                   <button type="button" className="rh-btn rh-btn-sm rh-btn-primary" onClick={handleExportManifestCSV}>
-                    <Download size={14} /> Unduh Daftar (CSV)
+                    <Download size={14} /> Unduh Daftar (Excel)
                   </button>
                   <button type="button" className="rh-btn rh-btn-sm rh-btn-secondary" onClick={handlePrintManifest}>
                     <Printer size={14} /> Cetak
@@ -1359,7 +1400,7 @@ function StaffDashboardContent() {
                   </div>
                   <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
                     <button type="button" className="rh-btn rh-btn-sm rh-btn-secondary" onClick={handleExportFoodOrdersCSV}>
-                      <Download size={14} /> Unduh Rekap (CSV)
+                      <Download size={14} /> Unduh Rekap (Excel)
                     </button>
                     <div style={{ display: 'flex', gap: '0.25rem', flexWrap: 'wrap' }}>
                       {[

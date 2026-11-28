@@ -50,6 +50,7 @@ import { useAuth } from '@/contexts/AuthContext'
 import { useConfirm } from '@/contexts/ConfirmDialogContext'
 import { createClient } from '@/lib/supabase/client'
 import { formatDate, formatIDR, formatTime } from '@/lib/utils/formatters'
+import { exportStyledExcel } from '@/lib/utils/exportReport'
 import { getJourneyStatusLabel, JOURNEY_STATUSES } from '@/lib/operations/journey-status'
 import { isRealUserAccount, getAccountTypeInfo } from '@/lib/utils/account-detector'
 import { PRE_BUNDLED_STAFF, getBundledStaffForTrain, DEFAULT_STAFF_PASSWORD } from '@/lib/data/staffAccounts'
@@ -1012,168 +1013,248 @@ function AdminDashboardContent() {
     }
   }
 
-  // Export Financial CSV
+  // Export Financial Excel Report
   const handleExportFinancialCSV = () => {
     if (!financialData.transactions.length) {
       toast.error('Tidak ada data transaksi keuangan untuk diekspor.')
       return
     }
 
-    const headers = ['Tanggal', 'Kategori', 'Kode Referensi', 'Keterangan', 'Metode Pembayaran', 'Jumlah (IDR)', 'Status']
-    const rows = financialData.transactions.map(t => [
-      `"${new Date(t.date).toLocaleString('id-ID')}"`,
-      `"${t.typeLabel}"`,
-      `"${t.code}"`,
-      `"${t.description.replace(/"/g, '""')}"`,
-      `"${t.method}"`,
-      t.amount,
-      `"${t.statusLabel}"`,
-    ])
-
-    const csvContent = 'data:text/csv;charset=utf-8,\uFEFF' + [headers.join(','), ...rows.map(e => e.join(','))].join('\n')
-    const encodedUri = encodeURI(csvContent)
-    const link = document.createElement('a')
-    link.setAttribute('href', encodedUri)
-    link.setAttribute('download', `laporan_keuangan_railhub_${jakartaDateInputValue()}.csv`)
-    document.body.appendChild(link)
-    link.click()
-    document.body.removeChild(link)
-    toast.success('Laporan keuangan berhasil diunduh sebagai CSV!')
+    const totalNominal = financialData.transactions.reduce((sum, t) => sum + Number(t.amount || 0), 0)
+    exportStyledExcel({
+      filename: `laporan_keuangan_railhub_${jakartaDateInputValue()}`,
+      sheetName: 'Laporan Keuangan',
+      title: 'Laporan Transaksi Keuangan',
+      subtitle: 'Rekapitulasi transaksi tiket, makanan kereta, dan pengembalian dana',
+      exportedBy: profile?.full_name || user?.email || 'Admin Operasional',
+      metadata: [
+        ['Pendapatan Tiket', formatIDR(financialData.ticketRevenue || 0)],
+        ['Pendapatan Makanan', formatIDR(financialData.foodRevenue || 0)],
+        ['Pendapatan Bersih', formatIDR(financialData.netRevenue || totalNominal)],
+      ],
+      columns: [
+        { label: 'No', align: 'center', format: 'number' },
+        { label: 'Tanggal & Waktu' },
+        { label: 'Kategori' },
+        { label: 'Kode Referensi' },
+        { label: 'Keterangan' },
+        { label: 'Metode Pembayaran' },
+        { label: 'Jumlah (IDR)', format: 'currency' },
+        { label: 'Status', format: 'status' },
+      ],
+      rows: financialData.transactions.map((t, idx) => [
+        idx + 1,
+        new Date(t.date).toLocaleString('id-ID'),
+        t.typeLabel || '-',
+        t.code || '-',
+        t.description || '-',
+        t.method || '-',
+        Number(t.amount || 0),
+        t.statusLabel || '-',
+      ]),
+      summaryRow: ['', '', '', '', '', 'TOTAL NOMINAL', totalNominal, ''],
+    })
+    toast.success('Laporan keuangan berhasil diunduh (Excel)!')
   }
 
-  // Export Journeys CSV
+  // Export Journeys Excel Report
   const handleExportJourneysCSV = () => {
     if (!filteredJourneys.length) {
       toast.error('Tidak ada data jadwal untuk diekspor.')
       return
     }
-    const headers = ['Nama Kereta Api', 'Nomor KA', 'Kelas Layanan', 'Rute', 'Jarak (KM)', 'Waktu Berangkat', 'Waktu Tiba', 'Status Operasional', 'Total Penumpang', 'Petugas Ditugaskan']
-    const rows = filteredJourneys.map(sch => [
-      `"${sch.trains?.name || '-'}"`,
-      `"${sch.trains?.train_number || '-'}"`,
-      `"${sch.trains?.service_class || 'Eksekutif'}"`,
-      `"${sch.routes?.name || '-'}"`,
-      sch.routes?.distance_km || 0,
-      `"${formatDate(sch.departure_time)} ${formatTime(sch.departure_time)} WIB"`,
-      `"${formatDate(sch.arrival_time)} ${formatTime(sch.arrival_time)} WIB"`,
-      `"${getJourneyStatusLabel(sch.status)}"`,
-      sch.paxCount || 0,
-      `"${sch.assignedStaff?.map(st => st.profiles?.full_name || st.profiles?.email).join('; ') || 'Belum Ditugaskan'}"`,
-    ])
-    const csvContent = 'data:text/csv;charset=utf-8,\uFEFF' + [headers.join(','), ...rows.map(e => e.join(','))].join('\n')
-    const encodedUri = encodeURI(csvContent)
-    const link = document.createElement('a')
-    link.setAttribute('href', encodedUri)
-    link.setAttribute('download', `jadwal_perjalanan_railhub_${jakartaDateInputValue()}.csv`)
-    document.body.appendChild(link)
-    link.click()
-    document.body.removeChild(link)
-    toast.success('Data jadwal perjalanan berhasil diekspor ke CSV!')
+    const totalPax = filteredJourneys.reduce((sum, sch) => sum + Number(sch.paxCount || 0), 0)
+    exportStyledExcel({
+      filename: `jadwal_perjalanan_railhub_${jakartaDateInputValue()}`,
+      sheetName: 'Jadwal Perjalanan',
+      title: 'Laporan Jadwal Perjalanan Kereta Api',
+      subtitle: `Rentang Tanggal: ${journeyDateFrom} s/d ${journeyDateTo}`,
+      exportedBy: profile?.full_name || user?.email || 'Admin Operasional',
+      metadata: [
+        ['Total Perjalanan', `${filteredJourneys.length} jadwal`],
+        ['Total Penumpang', `${totalPax} orang`],
+      ],
+      columns: [
+        { label: 'No', align: 'center', format: 'number' },
+        { label: 'Nama Kereta Api' },
+        { label: 'Nomor KA', align: 'center' },
+        { label: 'Kelas Layanan' },
+        { label: 'Rute' },
+        { label: 'Jarak (KM)', format: 'number' },
+        { label: 'Waktu Berangkat' },
+        { label: 'Waktu Tiba' },
+        { label: 'Status', format: 'status' },
+        { label: 'Penumpang', format: 'number' },
+        { label: 'Petugas Ditugaskan' },
+      ],
+      rows: filteredJourneys.map((sch, idx) => [
+        idx + 1,
+        sch.trains?.name || '-',
+        sch.trains?.train_number || '-',
+        sch.trains?.service_class || 'Eksekutif',
+        sch.routes?.name || '-',
+        Number(sch.routes?.distance_km || 0),
+        `${formatDate(sch.departure_time)} ${formatTime(sch.departure_time)} WIB`,
+        `${formatDate(sch.arrival_time)} ${formatTime(sch.arrival_time)} WIB`,
+        getJourneyStatusLabel(sch.status),
+        Number(sch.paxCount || 0),
+        sch.assignedStaff?.map(st => st.profiles?.full_name || st.profiles?.email).join('; ') || 'Belum Ditugaskan',
+      ]),
+      summaryRow: ['', 'TOTAL', '', '', '', '', '', '', '', totalPax, ''],
+    })
+    toast.success('Data jadwal perjalanan berhasil diunduh (Excel)!')
   }
 
-  // Export Manifest Modal CSV
+  // Export Passenger List Modal Excel Report
   const handleExportManifestModalCSV = () => {
     if (!manifestData?.tickets?.length) {
-      toast.error('Tidak ada data manifest penumpang pada perjalanan ini.')
+      toast.error('Tidak ada data penumpang pada perjalanan ini.')
       return
     }
-    const headers = ['Nomor Tiket', 'Nama Penumpang', 'NIK / KTP', 'Nomor Kursi', 'Kelas Gerbong', 'Status Tiket', 'Tervalidasi']
-    const rows = manifestData.tickets.map(t => [
-      `"${t.ticket_number}"`,
-      `"${t.passenger_name || '-'}"`,
-      `"${t.id_card_number || '-'}"`,
-      `"${t.seat_number || '-'}"`,
-      `"${t.carriage_class || 'Eksekutif'}"`,
-      `"${t.status || 'Aktif'}"`,
-      `"${t.is_validated ? 'YA' : 'TIDAK'}"`,
-    ])
-    const csvContent = 'data:text/csv;charset=utf-8,\uFEFF' + [headers.join(','), ...rows.map(e => e.join(','))].join('\n')
-    const encodedUri = encodeURI(csvContent)
-    const link = document.createElement('a')
-    link.setAttribute('href', encodedUri)
-    link.setAttribute('download', `manifest_${selectedScheduleForManifest?.trains?.name || 'kereta'}_${jakartaDateInputValue()}.csv`)
-    document.body.appendChild(link)
-    link.click()
-    document.body.removeChild(link)
-    toast.success('Manifest penumpang berhasil diekspor ke CSV!')
+    const checkedCount = manifestData.tickets.filter(t => t.is_validated).length
+    const trainName = selectedScheduleForManifest?.trains?.name || 'Kereta Api'
+    exportStyledExcel({
+      filename: `daftar_penumpang_${trainName.replace(/\s+/g, '_')}_${jakartaDateInputValue()}`,
+      sheetName: 'Daftar Penumpang',
+      title: `Daftar Penumpang — ${trainName}`,
+      subtitle: selectedScheduleForManifest?.routes?.name || 'Rincian penumpang bertiket pada jadwal terkait',
+      exportedBy: profile?.full_name || user?.email || 'Admin Operasional',
+      metadata: [
+        ['Kereta Api', `${trainName} (${selectedScheduleForManifest?.trains?.train_number || '-'})`],
+        ['Sudah Dicek', `${checkedCount} dari ${manifestData.tickets.length} penumpang`],
+      ],
+      columns: [
+        { label: 'No', align: 'center', format: 'number' },
+        { label: 'Nomor Tiket' },
+        { label: 'Nama Penumpang' },
+        { label: 'NIK / KTP' },
+        { label: 'Nomor Kursi', align: 'center' },
+        { label: 'Kelas Gerbong' },
+        { label: 'Status Tiket', format: 'status' },
+        { label: 'Cek Tiket', format: 'status' },
+      ],
+      rows: manifestData.tickets.map((t, idx) => [
+        idx + 1,
+        t.ticket_number || '-',
+        t.passenger_name || '-',
+        t.id_card_number || '-',
+        t.seat_number || '-',
+        t.carriage_class || 'Eksekutif',
+        t.status || 'Aktif',
+        t.is_validated ? 'SUDAH DICEK' : 'BELUM DICEK',
+      ]),
+    })
+    toast.success('Daftar penumpang berhasil diunduh (Excel)!')
   }
 
-  // Export Bookings CSV
+  // Export Bookings Excel Report
   const handleExportBookingsCSV = () => {
     if (!filteredBookings.length) {
       toast.error('Tidak ada data pemesanan untuk diekspor.')
       return
     }
-    const headers = ['Kode Booking', 'Nama Pemesan', 'Email Pemesan', 'Kereta Api', 'Rute', 'Total Bayar (IDR)', 'Status', 'Tanggal Booking']
-    const rows = filteredBookings.map(b => [
-      `"${b.booking_code}"`,
-      `"${b.profiles?.full_name || '-'}"`,
-      `"${b.profiles?.email || '-'}"`,
-      `"${b.schedules?.trains?.name || '-'}"`,
-      `"${b.schedules?.routes?.name || '-'}"`,
-      b.total_amount,
-      `"${b.status}"`,
-      `"${new Date(b.created_at).toLocaleString('id-ID')}"`,
-    ])
-    const csvContent = 'data:text/csv;charset=utf-8,\uFEFF' + [headers.join(','), ...rows.map(e => e.join(','))].join('\n')
-    const encodedUri = encodeURI(csvContent)
-    const link = document.createElement('a')
-    link.setAttribute('href', encodedUri)
-    link.setAttribute('download', `rekap_pemesanan_railhub_${jakartaDateInputValue()}.csv`)
-    document.body.appendChild(link)
-    link.click()
-    document.body.removeChild(link)
-    toast.success('Daftar pemesanan berhasil diekspor ke CSV!')
+    const totalAmount = filteredBookings.reduce((sum, b) => sum + Number(b.total_amount || 0), 0)
+    exportStyledExcel({
+      filename: `rekap_pemesanan_railhub_${jakartaDateInputValue()}`,
+      sheetName: 'Rekap Pemesanan',
+      title: 'Rekapitulasi Pemesanan Tiket',
+      subtitle: 'Daftar seluruh transaksi pemesanan tiket penumpang RAILHUB',
+      exportedBy: profile?.full_name || user?.email || 'Admin Operasional',
+      metadata: [
+        ['Total Pemesanan', `${filteredBookings.length} booking`],
+        ['Total Nilai', formatIDR(totalAmount)],
+      ],
+      columns: [
+        { label: 'No', align: 'center', format: 'number' },
+        { label: 'Kode Booking' },
+        { label: 'Nama Pemesan' },
+        { label: 'Email Pemesan' },
+        { label: 'Kereta Api' },
+        { label: 'Rute' },
+        { label: 'Total Bayar (IDR)', format: 'currency' },
+        { label: 'Status', format: 'status' },
+        { label: 'Tanggal Booking' },
+      ],
+      rows: filteredBookings.map((b, idx) => [
+        idx + 1,
+        b.booking_code || '-',
+        b.profiles?.full_name || '-',
+        b.profiles?.email || '-',
+        b.schedules?.trains?.name || '-',
+        b.schedules?.routes?.name || '-',
+        Number(b.total_amount || 0),
+        bookingStatusLabels[b.status] || b.status || '-',
+        new Date(b.created_at).toLocaleString('id-ID'),
+      ]),
+      summaryRow: ['', '', '', '', '', 'TOTAL PEMESANAN', totalAmount, '', ''],
+    })
+    toast.success('Rekap pemesanan berhasil diunduh (Excel)!')
   }
 
-  // Export Users CSV
+  // Export Users Excel Report
   const handleExportUsersCSV = () => {
     if (!filteredUsers.length) {
       toast.error('Tidak ada data pengguna untuk diekspor.')
       return
     }
-    const headers = ['Nama Lengkap', 'Email', 'Role', 'Tipe Petugas', 'Nomor Telepon', 'Tanggal Bergabung']
-    const rows = filteredUsers.map(u => [
-      `"${u.full_name || '-'}"`,
-      `"${u.email || '-'}"`,
-      `"${u.role || 'passenger'}"`,
-      `"${u.staff_type || '-'}"`,
-      `"${u.phone_number || '-'}"`,
-      `"${new Date(u.created_at).toLocaleString('id-ID')}"`,
-    ])
-    const csvContent = 'data:text/csv;charset=utf-8,\uFEFF' + [headers.join(','), ...rows.map(e => e.join(','))].join('\n')
-    const encodedUri = encodeURI(csvContent)
-    const link = document.createElement('a')
-    link.setAttribute('href', encodedUri)
-    link.setAttribute('download', `daftar_pengguna_railhub_${jakartaDateInputValue()}.csv`)
-    document.body.appendChild(link)
-    link.click()
-    document.body.removeChild(link)
-    toast.success('Daftar pengguna berhasil diekspor ke CSV!')
+    exportStyledExcel({
+      filename: `daftar_pengguna_railhub_${jakartaDateInputValue()}`,
+      sheetName: 'Daftar Pengguna',
+      title: 'Daftar Akun Pengguna RAILHUB',
+      subtitle: 'Data akun penumpang, petugas kondektur, petugas gate, dan admin',
+      exportedBy: profile?.full_name || user?.email || 'Admin Operasional',
+      columns: [
+        { label: 'No', align: 'center', format: 'number' },
+        { label: 'Nama Lengkap' },
+        { label: 'Email' },
+        { label: 'Role', align: 'center' },
+        { label: 'Tipe Petugas', align: 'center' },
+        { label: 'Nomor Telepon' },
+        { label: 'Tanggal Bergabung' },
+      ],
+      rows: filteredUsers.map((u, idx) => [
+        idx + 1,
+        u.full_name || '-',
+        u.email || '-',
+        u.role || 'passenger',
+        u.staff_type || '-',
+        u.phone_number || '-',
+        new Date(u.created_at).toLocaleString('id-ID'),
+      ]),
+    })
+    toast.success('Daftar pengguna berhasil diunduh (Excel)!')
   }
 
-  // Export 25 Staff Catalog CSV
+  // Export 25 Staff Catalog Excel Report
   const handleExportStaffCatalogCSV = () => {
-    const headers = ['No', 'Nama Petugas', 'Email', 'Password Default', 'Role', 'Tipe Petugas', 'Armada / Stasiun Penugasan', 'Relasi Operasional']
-    const rows = PRE_BUNDLED_STAFF.map(s => [
-      `"${s.num}"`,
-      `"${s.fullName}"`,
-      `"${s.email}"`,
-      `"${s.password || DEFAULT_STAFF_PASSWORD}"`,
-      `"${s.role}"`,
-      `"${s.staffType}"`,
-      `"${s.trainName || s.stationName || '-'}"`,
-      `"${s.routeNote || '-'}"`,
-    ])
-    const csvContent = 'data:text/csv;charset=utf-8,\uFEFF' + [headers.join(','), ...rows.map(e => e.join(','))].join('\n')
-    const encodedUri = encodeURI(csvContent)
-    const link = document.createElement('a')
-    link.setAttribute('href', encodedUri)
-    link.setAttribute('download', `katalog_25_petugas_railhub_${jakartaDateInputValue()}.csv`)
-    document.body.appendChild(link)
-    link.click()
-    document.body.removeChild(link)
-    toast.success('Katalog 25 akun petugas berhasil diekspor ke CSV!')
+    exportStyledExcel({
+      filename: `katalog_25_petugas_railhub_${jakartaDateInputValue()}`,
+      sheetName: 'Katalog Petugas',
+      title: 'Katalog 25 Akun Petugas Operasional',
+      subtitle: 'Daftar akun petugas kondektur kereta (J01–J20) dan petugas gate stasiun (J21–J25)',
+      exportedBy: profile?.full_name || user?.email || 'Admin Operasional',
+      columns: [
+        { label: 'No', align: 'center' },
+        { label: 'Nama Petugas' },
+        { label: 'Email Login' },
+        { label: 'Password Default' },
+        { label: 'Role', align: 'center' },
+        { label: 'Tipe Petugas', align: 'center' },
+        { label: 'Kereta / Stasiun Tugas' },
+        { label: 'Rute / Area Tugas' },
+      ],
+      rows: PRE_BUNDLED_STAFF.map(s => [
+        s.num,
+        s.fullName,
+        s.email,
+        s.password || DEFAULT_STAFF_PASSWORD,
+        s.role,
+        s.staffType === 'gate' ? 'Petugas Gate' : 'Petugas Kondektur',
+        s.trainName || s.stationName || '-',
+        s.routeNote || '-',
+      ]),
+    })
+    toast.success('Katalog 25 akun petugas berhasil diunduh (Excel)!')
   }
 
   // Copy helper
@@ -1593,7 +1674,7 @@ function AdminDashboardContent() {
                   className="rh-btn rh-btn-sm rh-btn-secondary"
                   onClick={handleExportJourneysCSV}
                 >
-                  <Download size={14} /> Ekspor Jadwal (CSV)
+                  <Download size={14} /> Unduh Jadwal (Excel)
                 </button>
                 <button
                   type="button"
@@ -2118,9 +2199,9 @@ function AdminDashboardContent() {
                   type="button"
                   className="rh-btn rh-btn-secondary rh-btn-sm"
                   onClick={handleExportStaffCatalogCSV}
-                  title="Unduh 25 kredensial akun petugas ke format CSV"
+                  title="Unduh 25 kredensial akun petugas ke format Excel"
                 >
-                  <Download size={14} /> Ekspor 25 Petugas (CSV)
+                  <Download size={14} /> Unduh 25 Petugas (Excel)
                 </button>
 
                 <button
@@ -2512,7 +2593,7 @@ function AdminDashboardContent() {
                   className="rh-btn rh-btn-sm rh-btn-secondary"
                   onClick={handleExportFinancialCSV}
                 >
-                  <Download size={14} /> CSV
+                  <Download size={14} /> Excel
                 </button>
                 <button
                   type="button"
@@ -2798,7 +2879,7 @@ function AdminDashboardContent() {
                   className="rh-btn rh-btn-sm rh-btn-secondary"
                   onClick={handleExportBookingsCSV}
                 >
-                  <Download size={14} /> Ekspor CSV
+                  <Download size={14} /> Unduh Excel
                 </button>
                 <input
                   type="text"
@@ -2887,7 +2968,7 @@ function AdminDashboardContent() {
                   className="rh-btn rh-btn-sm rh-btn-secondary"
                   onClick={handleExportUsersCSV}
                 >
-                  <Download size={14} /> Ekspor CSV
+                  <Download size={14} /> Unduh Excel
                 </button>
                 <input
                   type="text"
@@ -3148,7 +3229,7 @@ function AdminDashboardContent() {
                   className="rh-btn rh-btn-primary rh-btn-sm"
                   onClick={handleExportManifestModalCSV}
                 >
-                  <Download size={14} /> Unduh CSV
+                  <Download size={14} /> Unduh Excel
                 </button>
                 <button
                   type="button"
