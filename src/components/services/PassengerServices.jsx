@@ -217,14 +217,22 @@ export default function PassengerServices({ userId, bookingId: initialBookingId,
       return
     }
     setSubmittingFood(true)
-    const { error: orderError } = await createClient().rpc('create_passenger_food_order', {
+    const supabase = createClient()
+    const basePayload = {
       p_booking_id: selectedBooking.id,
       p_passenger_id: selectedPassengerSeat.passenger_id,
       p_seat_id: selectedPassengerSeat.seat_id,
       p_items: selectedItems,
       p_note: note,
+    }
+    let { error: orderError } = await supabase.rpc('create_passenger_food_order', {
+      ...basePayload,
       p_payment_method: foodPaymentMethod || 'qris',
     })
+    if (orderError?.message?.includes('schema cache') || orderError?.message?.includes('p_payment_method')) {
+      const fallback = await supabase.rpc('create_passenger_food_order', basePayload)
+      orderError = fallback.error
+    }
     setSubmittingFood(false)
     if (orderError) {
       toast.error(`Pesanan makanan gagal dibuat: ${orderError.message}`)
