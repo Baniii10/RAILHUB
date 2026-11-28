@@ -728,7 +728,7 @@ function AdminDashboardContent() {
       }
 
       // 3. Real Account Only Filter
-      if (onlyRealAccountsFilter && !sch.hasRealAccount) {
+      if (onlyRealAccountsFilter && !(sch.paxCount > 0)) {
         return false
       }
 
@@ -1387,7 +1387,7 @@ function AdminDashboardContent() {
   const isMasterTab = ['trains', 'routes', 'stations'].includes(activeTab)
   const isTransactionTab = ['finance', 'bookings', 'users'].includes(activeTab)
   const shellActiveTab = isMasterTab ? 'trains' : isTransactionTab ? 'finance' : activeTab
-  const highlightedSchedules = schedules.filter(s => s.tripCategory === 'sedang_jalan' || s.hasRealAccount).slice(0, 6)
+  const highlightedSchedules = schedules.filter(s => s.tripCategory === 'sedang_jalan' || (s.paxCount || 0) > 0).slice(0, 6)
   const previewSchedules = highlightedSchedules.length > 0 ? highlightedSchedules : schedules.slice(0, 5)
 
   return (
@@ -1627,9 +1627,6 @@ function AdminDashboardContent() {
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                           <strong style={{ fontSize: '0.88rem', color: '#0f172a' }}>{sch.trains?.name}</strong>
                           <span style={{ fontSize: '0.74rem', color: '#64748b' }}>{sch.trains?.train_number}</span>
-                          {sch.hasRealAccount && (
-                            <span className="rh-badge-real-account">Akun Asli</span>
-                          )}
                         </div>
                         <div style={{ fontSize: '0.78rem', color: '#64748b', marginTop: 2 }}>
                           {sch.routes?.name} · {formatTime(sch.departure_time)} WIB
@@ -1732,7 +1729,7 @@ function AdminDashboardContent() {
                   onChange={e => setOnlyRealAccountsFilter(e.target.checked)}
                 />
                 <span style={{ fontWeight: 600, color: onlyRealAccountsFilter ? '#065f46' : 'var(--rh-text-2)' }}>
-                  ★ Hanya yang Berisi Akun Asli
+                  Hanya yang Ada Penumpang
                 </span>
               </label>
             </div>
@@ -1850,20 +1847,20 @@ function AdminDashboardContent() {
               </div>
             </div>
 
-            {/* Legend / Banner Akun Asli vs Dummy */}
+            {/* Legend / Indikator Penumpang */}
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, padding: '0.65rem 1rem', background: '#f8fafc', borderRadius: 8, border: '1px solid #e2e8f0', marginBottom: '1rem', fontSize: '0.8rem' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
                 <span style={{ fontWeight: 700, color: 'var(--rh-text)' }}>Indikator Visual:</span>
                 <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                   <span style={{ width: 12, height: 12, borderRadius: 3, background: '#10b981', display: 'inline-block' }} />
-                  <strong style={{ color: '#065f46' }}>Garis Hijau Bercahaya:</strong> Terdeteksi Penumpang/Petugas Akun Asli
+                  <strong style={{ color: '#065f46' }}>Hijau:</strong> Ada Penumpang Terdaftar
                 </span>
                 <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                   <span style={{ width: 12, height: 12, borderRadius: 3, background: '#cbd5e1', display: 'inline-block' }} />
-                  <span style={{ color: 'var(--rh-text-2)' }}>Border Netral: Akun Dummy / Belum Terisi</span>
+                  <span style={{ color: 'var(--rh-text-2)' }}>Netral: Belum Ada Penumpang</span>
                 </span>
               </div>
-              <span style={{ color: 'var(--rh-text-3)', fontSize: '0.75rem' }}>Klik Manifest untuk melihat identitas penumpang</span>
+              <span style={{ color: 'var(--rh-text-3)', fontSize: '0.75rem' }}>Klik Daftar Penumpang untuk melihat rincian kursi</span>
             </div>
 
             {/* Journeys List Table */}
@@ -1897,12 +1894,12 @@ function AdminDashboardContent() {
                     </tr>
                   ) : (
                     filteredJourneys.map(sch => {
-                      const isRealTrip = sch.hasRealAccount
+                      const hasPassengers = (sch.paxCount || 0) > 0
 
                       return (
                         <tr
                           key={sch.id}
-                          className={isRealTrip ? 'rh-journey-real-highlight' : ''}
+                          className={hasPassengers ? 'rh-journey-real-highlight' : ''}
                           style={{
                             borderBottom: '1px solid var(--rh-border)',
                             transition: 'background 0.15s ease',
@@ -1911,11 +1908,6 @@ function AdminDashboardContent() {
                           <td style={{ padding: '0.85rem 0.5rem' }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                               <strong style={{ color: 'var(--rh-primary)' }}>{sch.trains?.name}</strong>
-                              {isRealTrip && (
-                                <span className="rh-badge-real-account" title="Ada penumpang atau petugas akun asli pada jadwal ini">
-                                  ★ Akun Asli
-                                </span>
-                              )}
                             </div>
                             <small style={{ display: 'block', color: 'var(--rh-text-2)', fontSize: '0.75rem' }}>
                               {sch.trains?.train_number} · {sch.trains?.service_class || 'Eksekutif'}
@@ -1957,21 +1949,10 @@ function AdminDashboardContent() {
                             {sch.assignedStaff?.length > 0 ? (
                               <div>
                                 {sch.assignedStaff.map(st => {
-                                  const isStaffReal = isRealUserAccount(st.profiles?.email)
-                                  const isBundled = st.isBundled
                                   return (
                                     <div key={st.id} style={{ fontSize: '0.8rem' }}>
                                       <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
                                         <span style={{ fontWeight: 600 }}>{st.profiles?.full_name || 'Petugas'}</span>
-                                        {isStaffReal ? (
-                                          <span className="rh-badge-real-account" style={{ fontSize: '0.68rem', padding: '0.1rem 0.4rem' }}>
-                                            Staff Asli
-                                          </span>
-                                        ) : (
-                                          <span className="rh-badge-dummy-account" style={{ fontSize: '0.68rem', padding: '0.1rem 0.4rem' }}>
-                                            {isBundled ? 'Paket Otomatis' : 'Dummy'}
-                                          </span>
-                                        )}
                                       </div>
                                       <div style={{ fontSize: '0.73rem', color: 'var(--rh-text-2)', display: 'flex', alignItems: 'center', gap: 4, marginTop: 2, flexWrap: 'wrap' }}>
                                         <code>{st.profiles?.email}</code>
@@ -2495,7 +2476,6 @@ function AdminDashboardContent() {
                 <thead>
                   <tr style={{ borderBottom: '2px solid var(--rh-border)', color: 'var(--rh-text-2)', fontSize: '0.8rem', textTransform: 'uppercase' }}>
                     <th style={{ padding: '0.65rem 0.5rem' }}>Petugas</th>
-                    <th style={{ padding: '0.65rem 0.5rem' }}>Tipe Akun</th>
                     <th style={{ padding: '0.65rem 0.5rem' }}>Kereta Api</th>
                     <th style={{ padding: '0.65rem 0.5rem' }}>Rute</th>
                     <th style={{ padding: '0.65rem 0.5rem' }}>Waktu Berangkat</th>
@@ -2505,25 +2485,17 @@ function AdminDashboardContent() {
                 <tbody>
                   {assignments.length === 0 ? (
                     <tr>
-                      <td colSpan={6} style={{ padding: '2rem', textAlign: 'center', color: 'var(--rh-text-3)' }}>
+                      <td colSpan={5} style={{ padding: '2rem', textAlign: 'center', color: 'var(--rh-text-3)' }}>
                         Belum ada penugasan aktif di database. Jadwal otomatis menggunakan paket petugas bawaan.
                       </td>
                     </tr>
                   ) : (
                     assignments.map(a => {
-                      const isReal = isRealUserAccount(a.profiles?.email)
                       return (
                         <tr key={a.id} style={{ borderBottom: '1px solid var(--rh-border)' }}>
                           <td style={{ padding: '0.75rem 0.5rem' }}>
                             <strong>{a.profiles?.full_name || 'Petugas'}</strong>
                             <small style={{ display: 'block', color: 'var(--rh-text-2)' }}>{a.profiles?.email}</small>
-                          </td>
-                          <td style={{ padding: '0.75rem 0.5rem' }}>
-                            {isReal ? (
-                              <span className="rh-badge-real-account">Akun Asli</span>
-                            ) : (
-                              <span className="rh-badge-dummy-account">Dummy (jxx)</span>
-                            )}
                           </td>
                           <td style={{ padding: '0.75rem 0.5rem' }}><strong>{a.schedules?.trains?.name}</strong></td>
                           <td style={{ padding: '0.75rem 0.5rem' }}>{a.schedules?.routes?.name}</td>
@@ -2552,17 +2524,11 @@ function AdminDashboardContent() {
             <h3 className="rh-h4" style={{ margin: '0 0 0.75rem' }}>Daftar Seluruh Akun Petugas ({staffUsers.length})</h3>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '0.75rem' }}>
               {staffUsers.map(stf => {
-                const isReal = isRealUserAccount(stf.email)
                 const isGate = stf.staff_type === 'gate'
                 return (
-                  <div key={stf.id} style={{ padding: '0.85rem 1rem', borderRadius: 10, border: '1px solid var(--rh-border)', background: isReal ? '#ecfdf5' : '#fff' }}>
+                  <div key={stf.id} style={{ padding: '0.85rem 1rem', borderRadius: 10, border: '1px solid var(--rh-border)', background: '#fff' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 4 }}>
                       <strong style={{ fontSize: '0.92rem' }}>{stf.full_name}</strong>
-                      {isReal ? (
-                        <span className="rh-badge-real-account" style={{ fontSize: '0.7rem' }}>Petugas Asli</span>
-                      ) : (
-                        <span className="rh-badge-dummy-account" style={{ fontSize: '0.7rem' }}>Dummy (jxx)</span>
-                      )}
                     </div>
                     <div style={{ fontSize: '0.8rem', color: 'var(--rh-text-2)', marginBottom: 6 }}>
                       <code>{stf.email}</code>
@@ -2905,7 +2871,6 @@ function AdminDashboardContent() {
                   <tr style={{ borderBottom: '2px solid var(--rh-border)', color: 'var(--rh-text-2)', fontSize: '0.8rem', textTransform: 'uppercase' }}>
                     <th style={{ padding: '0.65rem 0.5rem' }}>Kode Booking</th>
                     <th style={{ padding: '0.65rem 0.5rem' }}>Pemesan</th>
-                    <th style={{ padding: '0.65rem 0.5rem' }}>Tipe Akun</th>
                     <th style={{ padding: '0.65rem 0.5rem' }}>Kereta Api &amp; Rute</th>
                     <th style={{ padding: '0.65rem 0.5rem' }}>Tanggal Berangkat</th>
                     <th style={{ padding: '0.65rem 0.5rem' }}>Total Tagihan</th>
@@ -2921,13 +2886,6 @@ function AdminDashboardContent() {
                       <td style={{ padding: '0.75rem 0.5rem' }}>
                         <strong>{b.profiles?.full_name || 'Penumpang'}</strong>
                         <small style={{ display: 'block', color: 'var(--rh-text-2)' }}>{b.profiles?.email}</small>
-                      </td>
-                      <td style={{ padding: '0.75rem 0.5rem' }}>
-                        {b.isRealAccount ? (
-                          <span className="rh-badge-real-account">Akun Asli</span>
-                        ) : (
-                          <span className="rh-badge-dummy-account">Dummy</span>
-                        )}
                       </td>
                       <td style={{ padding: '0.75rem 0.5rem' }}>
                         <strong>{b.schedules?.trains?.name}</strong>
@@ -2987,7 +2945,6 @@ function AdminDashboardContent() {
                   <tr style={{ borderBottom: '2px solid var(--rh-border)', color: 'var(--rh-text-2)', fontSize: '0.8rem', textTransform: 'uppercase' }}>
                     <th style={{ padding: '0.65rem 0.5rem' }}>Nama Pengguna</th>
                     <th style={{ padding: '0.65rem 0.5rem' }}>Email Akun</th>
-                    <th style={{ padding: '0.65rem 0.5rem' }}>Klasifikasi Akun</th>
                     <th style={{ padding: '0.65rem 0.5rem' }}>Peran Sistem</th>
                     <th style={{ padding: '0.65rem 0.5rem' }}>Telepon</th>
                     <th style={{ padding: '0.65rem 0.5rem' }}>Terdaftar</th>
@@ -2995,18 +2952,10 @@ function AdminDashboardContent() {
                 </thead>
                 <tbody>
                   {filteredUsers.map(u => {
-                    const isReal = isRealUserAccount(u.email)
                     return (
                       <tr key={u.id} style={{ borderBottom: '1px solid var(--rh-border)' }}>
                         <td style={{ padding: '0.75rem 0.5rem' }}><strong>{u.full_name || 'Pengguna'}</strong></td>
                         <td style={{ padding: '0.75rem 0.5rem' }}><code>{u.email}</code></td>
-                        <td style={{ padding: '0.75rem 0.5rem' }}>
-                          {isReal ? (
-                            <span className="rh-badge-real-account">✓ Akun Asli</span>
-                          ) : (
-                            <span className="rh-badge-dummy-account">Dummy / Demo</span>
-                          )}
-                        </td>
                         <td style={{ padding: '0.75rem 0.5rem' }}>
                           <span className={`rh-badge ${u.role === 'admin' ? 'rh-badge-danger' : u.role === 'conductor' || u.staff_type ? 'rh-badge-warning' : 'rh-badge-primary'}`}>
                             {u.role === 'admin' ? 'Administrator' : u.staff_type === 'gate' ? 'Petugas Gerbang' : u.role === 'conductor' ? 'Kondektur KA' : 'Penumpang'}
@@ -3076,10 +3025,7 @@ function AdminDashboardContent() {
             <div style={{ padding: '1.25rem 1.5rem', borderBottom: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <h3 className="rh-h3" style={{ margin: 0 }}>Manifest Penumpang &amp; Penugasan Petugas</h3>
-                  {manifestData?.summary?.hasRealAccountInvolvement && (
-                    <span className="rh-badge-real-account">★ Ada Akun Asli Terdeteksi</span>
-                  )}
+                  <h3 className="rh-h3" style={{ margin: 0 }}>Daftar Penumpang &amp; Petugas Kereta</h3>
                 </div>
                 <small style={{ color: 'var(--rh-text-2)' }}>
                   {selectedScheduleForManifest.trains?.name} ({selectedScheduleForManifest.trains?.train_number}) · {selectedScheduleForManifest.routes?.name} · {formatDate(selectedScheduleForManifest.departure_time)} {formatTime(selectedScheduleForManifest.departure_time)} WIB
@@ -3099,30 +3045,16 @@ function AdminDashboardContent() {
               {manifestLoading ? (
                 <div style={{ padding: '3rem', textAlign: 'center', color: 'var(--rh-text-2)' }}>
                   <RefreshCw size={24} className="rh-spin" style={{ margin: '0 auto 0.75rem' }} />
-                  <p>Memuat manifest penumpang dan status kursi...</p>
+                  <p>Memuat daftar penumpang dan status kursi...</p>
                 </div>
               ) : manifestData ? (
                 <div>
                   {/* Summary Bar */}
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '0.75rem', marginBottom: '1.25rem' }}>
-                    <div style={{ background: '#f8fafc', padding: '0.85rem', borderRadius: 10, border: '1px solid #e2e8f0' }}>
-                      <span style={{ fontSize: '0.75rem', color: 'var(--rh-text-3)' }}>Total Penumpang</span>
-                      <strong style={{ display: 'block', fontSize: '1.3rem', color: 'var(--rh-primary)' }}>
-                        {manifestData.summary?.totalPassengers || 0} Orang
-                      </strong>
-                    </div>
-
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.75rem', marginBottom: '1.25rem' }}>
                     <div style={{ background: '#ecfdf5', padding: '0.85rem', borderRadius: 10, border: '1px solid #6ee7b7' }}>
-                      <span style={{ fontSize: '0.75rem', color: '#065f46', fontWeight: 700 }}>Akun Asli (Non-Dummy)</span>
+                      <span style={{ fontSize: '0.75rem', color: '#065f46', fontWeight: 700 }}>Total Penumpang</span>
                       <strong style={{ display: 'block', fontSize: '1.3rem', color: '#047857' }}>
-                        {manifestData.summary?.realAccountPassengers || 0} Orang
-                      </strong>
-                    </div>
-
-                    <div style={{ background: '#f1f5f9', padding: '0.85rem', borderRadius: 10, border: '1px solid #cbd5e1' }}>
-                      <span style={{ fontSize: '0.75rem', color: 'var(--rh-text-2)' }}>Akun Simulasi / Dummy</span>
-                      <strong style={{ display: 'block', fontSize: '1.3rem', color: '#475569' }}>
-                        {manifestData.summary?.dummyAccountPassengers || 0} Orang
+                        {manifestData.summary?.totalPassengers || 0} Orang
                       </strong>
                     </div>
 
@@ -3130,6 +3062,13 @@ function AdminDashboardContent() {
                       <span style={{ fontSize: '0.75rem', color: 'var(--rh-primary)' }}>Kapasitas Rangkaian</span>
                       <strong style={{ display: 'block', fontSize: '1.3rem', color: 'var(--rh-primary)' }}>
                         {manifestData.schedule?.capacity || 320} Kursi
+                      </strong>
+                    </div>
+
+                    <div style={{ background: '#f8fafc', padding: '0.85rem', borderRadius: 10, border: '1px solid #e2e8f0' }}>
+                      <span style={{ fontSize: '0.75rem', color: 'var(--rh-text-2)' }}>Kursi Tersedia</span>
+                      <strong style={{ display: 'block', fontSize: '1.3rem', color: '#0f172a' }}>
+                        {Math.max(0, (manifestData.schedule?.capacity || 320) - (manifestData.summary?.totalPassengers || 0))} Kursi
                       </strong>
                     </div>
                   </div>
@@ -3144,11 +3083,6 @@ function AdminDashboardContent() {
                             <ShieldCheck size={14} color="var(--rh-primary)" />
                             <strong>{st.fullName}</strong>
                             <small style={{ color: 'var(--rh-text-2)' }}>({st.email})</small>
-                            {st.isRealStaff ? (
-                              <span className="rh-badge-real-account" style={{ fontSize: '0.68rem', padding: '0.1rem 0.4rem' }}>Petugas Asli</span>
-                            ) : (
-                              <span className="rh-badge-dummy-account" style={{ fontSize: '0.68rem', padding: '0.1rem 0.4rem' }}>Petugas Dummy</span>
-                            )}
                           </div>
                         ))}
                       </div>
@@ -3157,7 +3091,7 @@ function AdminDashboardContent() {
                     )}
                   </div>
 
-                  {/* Passenger Manifest Table */}
+                  {/* Passenger Table */}
                   <h4 className="rh-h4" style={{ margin: '0 0 0.65rem' }}>Daftar Tiket &amp; Penumpang Terdaftar</h4>
                   {manifestData.manifest?.length === 0 ? (
                     <div style={{ padding: '2rem', textAlign: 'center', background: '#f8fafc', borderRadius: 10, border: '1px solid #e2e8f0', color: 'var(--rh-text-2)' }}>
@@ -3165,15 +3099,14 @@ function AdminDashboardContent() {
                     </div>
                   ) : (
                     <div style={{ overflowX: 'auto' }}>
-                      <table style={{ width: '100%', minWidth: 750, borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.85rem' }}>
+                      <table style={{ width: '100%', minWidth: 700, borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.85rem' }}>
                         <thead>
                           <tr style={{ borderBottom: '2px solid #e2e8f0', color: 'var(--rh-text-2)', fontSize: '0.78rem', textTransform: 'uppercase' }}>
                             <th style={{ padding: '0.5rem' }}>No</th>
                             <th style={{ padding: '0.5rem' }}>Nama Penumpang</th>
                             <th style={{ padding: '0.5rem' }}>Gerbong &amp; Kursi</th>
                             <th style={{ padding: '0.5rem' }}>Kode Booking</th>
-                            <th style={{ padding: '0.5rem' }}>Tipe Akun</th>
-                            <th style={{ padding: '0.5rem' }}>Email Akun Pemesan</th>
+                            <th style={{ padding: '0.5rem' }}>Email Pemesan</th>
                             <th style={{ padding: '0.5rem' }}>Status</th>
                           </tr>
                         </thead>
@@ -3183,7 +3116,6 @@ function AdminDashboardContent() {
                               key={p.id}
                               style={{
                                 borderBottom: '1px solid #f1f5f9',
-                                background: p.isRealAccount ? '#ecfdf5' : 'transparent',
                               }}
                             >
                               <td style={{ padding: '0.65rem 0.5rem' }}>{idx + 1}</td>
@@ -3196,13 +3128,6 @@ function AdminDashboardContent() {
                               </td>
                               <td style={{ padding: '0.65rem 0.5rem' }}>
                                 <code>{p.bookingCode}</code>
-                              </td>
-                              <td style={{ padding: '0.65rem 0.5rem' }}>
-                                {p.isRealAccount ? (
-                                  <span className="rh-badge-real-account">✓ Akun Asli (Non-Dummy)</span>
-                                ) : (
-                                  <span className="rh-badge-dummy-account">Akun Simulasi</span>
-                                )}
                               </td>
                               <td style={{ padding: '0.65rem 0.5rem' }}>
                                 <span>{p.bookerName}</span>
