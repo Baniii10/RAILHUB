@@ -9,79 +9,42 @@ import React from 'react'
  */
 
 // 1. QRIS (Quick Response Code Indonesian Standard)
-export function QrisLogo({ height = 24, className = '', ...props }) {
+export function QrisLogo({ height = 24, className = '', style = {}, ...props }) {
   return (
-    <svg
-      height={height}
-      viewBox="0 0 100 32"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
+    <img
+      src="/images/logo%20QRIS.png"
+      alt="QRIS"
       className={className}
-      aria-label="QRIS Logo"
+      style={{
+        height: Math.max(24, Math.round(height * 1.45)),
+        width: 'auto',
+        objectFit: 'contain',
+        display: 'inline-block',
+        verticalAlign: 'middle',
+        ...style,
+      }}
       {...props}
-    >
-      <rect width="100" height="32" rx="4" fill="#ffffff" />
-      {/* Red accent mark */}
-      <path d="M6 6H16V10H6V6Z" fill="#ED1C24" />
-      <path d="M6 10H10V22H6V10Z" fill="#ED1C24" />
-      <path d="M12 12H16V16H12V12Z" fill="#ED1C24" />
-      {/* QRIS Wordmark */}
-      {/* Q */}
-      <path
-        d="M26 8C22.686 8 20 10.686 20 14V18C20 21.314 22.686 24 26 24C27.5 24 28.87 23.45 29.93 22.54L31.46 24.07C31.85 24.46 32.48 24.46 32.88 24.07C33.27 23.68 33.27 23.05 32.88 22.65L31.35 21.12C31.76 20.18 32 19.12 32 18V14C32 10.686 29.314 8 26 8ZM28.5 18C28.5 19.38 27.38 20.5 26 20.5C24.62 20.5 23.5 19.38 23.5 18V14C23.5 12.62 24.62 11.5 26 11.5C27.38 11.5 28.5 12.62 28.5 14V18Z"
-        fill="#1E1E1E"
-      />
-      {/* R */}
-      <path
-        d="M36 8.5H43C45.21 8.5 47 10.29 47 12.5C47 14.15 45.99 15.57 44.55 16.17L47.5 23.5H43.6L41 17H39.5V23.5H36V8.5ZM39.5 14H42.5C43.33 14 44 13.33 44 12.5C44 11.67 43.33 11 42.5 11H39.5V14Z"
-        fill="#1E1E1E"
-      />
-      {/* I */}
-      <path d="M51 8.5H54.5V23.5H51V8.5Z" fill="#1E1E1E" />
-      {/* S */}
-      <path
-        d="M60.5 18.2C60.5 19.47 61.53 20.5 62.8 20.5H66.2C67.47 20.5 68.5 21.53 68.5 22.8C68.5 24.07 67.47 25.1 66.2 25.1H59.5V22.2H66.2C66.37 22.2 66.5 22.07 66.5 21.9C66.5 21.73 66.37 21.6 66.2 21.6H62.8C60.98 21.6 59.5 20.12 59.5 18.3C59.5 16.48 60.98 15 62.8 15H69V17.9H62.8C61.53 17.9 60.5 18.93 60.5 20.2V18.2Z"
-        fill="#1E1E1E"
-      />
-      {/* Small GPN Flag Tag */}
-      <rect x="73" y="10" width="22" height="12" rx="2" fill="#ED1C24" />
-      <text x="75" y="19" fill="#ffffff" fontSize="7" fontWeight="bold" fontFamily="sans-serif">
-        GPN
-      </text>
-    </svg>
+    />
   )
 }
 
 // 2. GoPay
-export function GopayLogo({ height = 24, className = '', ...props }) {
+export function GopayLogo({ height = 24, className = '', style = {}, ...props }) {
   return (
-    <svg
-      height={height}
-      viewBox="0 0 100 30"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
+    <img
+      src="/images/LOGO%20GOPAY.webp"
+      alt="GoPay"
       className={className}
-      aria-label="GoPay Logo"
+      style={{
+        height: Math.max(22, Math.round(height * 1.35)),
+        width: 'auto',
+        objectFit: 'contain',
+        display: 'inline-block',
+        verticalAlign: 'middle',
+        ...style,
+      }}
       {...props}
-    >
-      <rect width="100" height="30" rx="6" fill="#00AED6" />
-      {/* GoPay Coin Icon */}
-      <circle cx="17" cy="15" r="8" fill="#ffffff" />
-      <circle cx="17" cy="15" r="4.2" fill="#00AED6" />
-      <circle cx="17" cy="13.2" r="1.6" fill="#ffffff" />
-      {/* "gopay" text */}
-      <text
-        x="30"
-        y="21"
-        fill="#ffffff"
-        fontSize="16"
-        fontWeight="800"
-        fontFamily="system-ui, -apple-system, sans-serif"
-        letterSpacing="-0.5px"
-      >
-        gopay
-      </text>
-    </svg>
+    />
   )
 }
 
@@ -270,31 +233,22 @@ export function BniLogo({ height = 24, className = '', ...props }) {
 }
 
 // 9. BRI (Bank Rakyat Indonesia)
-export function BriLogo({ height = 24, className = '', ...props }) {
+export function BriLogo({ height = 24, className = '', style = {}, ...props }) {
   return (
-    <svg
-      height={height}
-      viewBox="0 0 88 30"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
+    <img
+      src="/images/LOGO%20BRI.png"
+      alt="Bank BRI"
       className={className}
-      aria-label="BRI Logo"
+      style={{
+        height: Math.max(22, Math.round(height * 1.35)),
+        width: 'auto',
+        objectFit: 'contain',
+        display: 'inline-block',
+        verticalAlign: 'middle',
+        ...style,
+      }}
       {...props}
-    >
-      <rect width="88" height="30" rx="6" fill="#00529B" />
-      <text
-        x="44"
-        y="21.5"
-        textAnchor="middle"
-        fill="#ffffff"
-        fontSize="17"
-        fontWeight="900"
-        fontFamily="system-ui, -apple-system, sans-serif"
-        letterSpacing="1.5px"
-      >
-        BRI
-      </text>
-    </svg>
+    />
   )
 }
 

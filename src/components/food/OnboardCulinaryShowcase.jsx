@@ -7,6 +7,10 @@ import {
   GopayLogo,
   OvoLogo,
   DanaLogo,
+  BcaLogo,
+  MandiriLogo,
+  BniLogo,
+  BriLogo,
 } from '@/components/payment/PaymentLogos'
 
 export const CULINARY_ITEMS = [
@@ -631,8 +635,12 @@ export default function OnboardCulinaryShowcase({
                         checked={foodPaymentMethod === 'bank_transfer'}
                         onChange={() => setFoodPaymentMethod && setFoodPaymentMethod('bank_transfer')}
                       />
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                        <span style={{ fontSize: '0.85rem', fontWeight: 600 }}>Virtual Account (BCA, Mandiri, BNI)</span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: '0.85rem', fontWeight: 600 }}>Virtual Account:</span>
+                        <BriLogo height={18} />
+                        <BcaLogo height={15} />
+                        <MandiriLogo height={15} />
+                        <BniLogo height={15} />
                       </div>
                     </div>
                   </label>
