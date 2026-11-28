@@ -1,8 +1,12 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { Suspense, useEffect, useRef, useState } from 'react'
+import { usePathname } from 'next/navigation'
+import { useAuth } from '@/contexts/AuthContext'
 
-export default function WhatsAppBubble() {
+function WhatsAppBubbleContent() {
+  const pathname = usePathname()
+  const { user, loading } = useAuth()
   const [isHovered, setIsHovered] = useState(false)
   const [isMobileExpanded, setIsMobileExpanded] = useState(false)
   const autoCollapseTimerRef = useRef(null)
@@ -43,6 +47,10 @@ export default function WhatsAppBubble() {
       setIsMobileExpanded(true)
     }
     // Second tap: let normal navigation to WhatsApp URL proceed!
+  }
+
+  if (loading || user || pathname?.startsWith('/dashboard')) {
+    return null
   }
 
   return (
@@ -93,5 +101,13 @@ export default function WhatsAppBubble() {
         </a>
       </div>
     </>
+  )
+}
+
+export default function WhatsAppBubble() {
+  return (
+    <Suspense fallback={null}>
+      <WhatsAppBubbleContent />
+    </Suspense>
   )
 }

@@ -158,7 +158,7 @@ export default function OperationalDashboardShell({
             }}
           >
             {/* Brand + Role */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', minWidth: 0, flexShrink: 1 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexShrink: 0 }}>
               <Link href="/" style={{ display: 'inline-flex', alignItems: 'center', textDecoration: 'none', flexShrink: 0 }}>
                 <Image
                   src="/images/Fix logo railhub.png"
@@ -170,39 +170,20 @@ export default function OperationalDashboardShell({
                   style={{ height: 24, width: 'auto', objectFit: 'contain', display: 'block' }}
                 />
               </Link>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', minWidth: 0 }}>
-                <span
-                  style={{
-                    padding: '0.22rem 0.6rem',
-                    borderRadius: 999,
-                    background: roleBg,
-                    color: roleColor,
-                    fontSize: '0.72rem',
-                    fontWeight: 800,
-                    whiteSpace: 'nowrap',
-                    flexShrink: 0,
-                  }}
-                >
-                  {roleBadge}
-                </span>
-                {subtitle && (
-                  <span
-                    className="rh-hide-mobile"
-                    title={subtitle}
-                    style={{
-                      fontSize: '0.76rem',
-                      fontWeight: 600,
-                      color: '#475569',
-                      whiteSpace: 'nowrap',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      maxWidth: 240,
-                    }}
-                  >
-                    {subtitle}
-                  </span>
-                )}
-              </div>
+              <span
+                style={{
+                  padding: '0.22rem 0.65rem',
+                  borderRadius: 999,
+                  background: roleBg,
+                  color: roleColor,
+                  fontSize: '0.72rem',
+                  fontWeight: 800,
+                  whiteSpace: 'nowrap',
+                  flexShrink: 0,
+                }}
+              >
+                {roleBadge}
+              </span>
             </div>
 
             {/* Clean Top Navigation Tabs (Desktop) */}
