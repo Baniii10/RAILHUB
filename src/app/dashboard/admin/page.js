@@ -1323,7 +1323,7 @@ function AdminDashboardContent() {
     }
   }, [user, profile?.role, loadAdminData])
 
-  const pendingReportsCount = adminReports.filter(r => r.status === 'pending' || r.status === 'in_progress').length
+  const pendingReportsCount = adminReports.filter(r => r.status === 'pending').length
   const pendingServicesCount = pendingReportsCount
 
   const adminNotifications = useMemo(() => {

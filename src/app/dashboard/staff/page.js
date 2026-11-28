@@ -101,7 +101,7 @@ const getStaffMenuGroups = ({ isGate, ticketTotal, pendingServices }) => {
       items: [
         { id: 'overview', label: 'Ringkasan', icon: LayoutDashboard },
         { id: 'validation', label: 'Scan Tiket', icon: TicketCheck },
-        { id: 'passengers', label: 'Daftar Penumpang', icon: Users, badge: ticketTotal || 0 },
+        { id: 'passengers', label: 'Daftar Penumpang', icon: Users },
         { id: 'journey', label: 'Status Kereta', icon: Train },
         { id: 'services', label: 'Layanan Kereta', icon: Utensils, badge: pendingServices || 0, badgeColor: '#dc2626' },
       ],
@@ -350,7 +350,7 @@ function StaffDashboardContent() {
       setJourneys(assignments.map(assignment => ({
         ...assignment,
         tickets: fetchedTickets.filter(ticket => ticket.schedule_id === assignment.schedule_id),
-        foodOrdersCount: fetchedOrders.filter(order => order.schedule_id === assignment.schedule_id && order.status !== 'completed' && order.status !== 'cancelled').length,
+        foodOrdersCount: fetchedOrders.filter(order => order.schedule_id === assignment.schedule_id && order.status === 'pending').length,
         latestUpdate: latestUpdates[assignment.schedule_id] || null,
       })))
 
@@ -567,8 +567,10 @@ function StaffDashboardContent() {
 
   const ticketTotal = tickets.length
   const validatedTotal = tickets.filter(t => t.is_validated).length
-  const pendingOrders = foodOrders.filter(o => ['pending', 'confirmed', 'preparing', 'on_the_way'].includes(o.status)).length
-  const pendingReports = reports.filter(r => r.status === 'pending' || r.status === 'in_progress').length
+  const unactedOrders = foodOrders.filter(o => o.status === 'pending').length
+  const unactedReports = reports.filter(r => r.status === 'pending').length
+  const pendingOrders = unactedOrders
+  const pendingReports = unactedReports
   const assistanceReports = reports.filter(r => ['assistance', 'medical', 'wheelchair', 'priority', 'facility'].includes(r.category) || !r.category?.includes('lost'))
   const lostFoundReports = reports.filter(r => ['lost_item', 'found_item', 'lost_and_found'].includes(r.category) || r.category?.includes('lost'))
 
@@ -759,7 +761,7 @@ function StaffDashboardContent() {
         badge: o.status === 'pending' ? 'Baru' : 'Proses',
         badgeBg: o.status === 'pending' ? '#fff7ed' : '#eff6ff',
         badgeColor: o.status === 'pending' ? '#ea580c' : '#1d4ed8',
-        unread: o.status === 'pending' || o.status === 'confirmed',
+        unread: o.status === 'pending',
         targetTab: 'services',
         ts: Date.parse(o.created_at || '') || 0,
       }))

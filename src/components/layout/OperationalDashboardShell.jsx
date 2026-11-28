@@ -43,7 +43,46 @@ export default function OperationalDashboardShell({
   const { lang } = useLang()
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [notifOpen, setNotifOpen] = useState(false)
+  const [seenNotifIds, setSeenNotifIds] = useState(() => new Set())
+  const [seenTabBadges, setSeenTabBadges] = useState({})
   const notifRef = useRef(null)
+
+  const seenStorageKey = user?.id ? `rh_seen_notifs_${role}_${user.id}` : null
+
+  // Hydrate seen notification IDs from localStorage
+  useEffect(() => {
+    if (!seenStorageKey || typeof window === 'undefined') return
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(seenStorageKey) || '[]')
+      if (Array.isArray(saved) && saved.length > 0) {
+        const timer = window.setTimeout(() => {
+          setSeenNotifIds(new Set(saved))
+        }, 0)
+        return () => window.clearTimeout(timer)
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return undefined
+  }, [seenStorageKey])
+
+  const markNotificationsSeen = (items) => {
+    if (!items || items.length === 0) return
+    setSeenNotifIds((prev) => {
+      const next = new Set(prev)
+      for (const n of items) {
+        if (n?.id) next.add(n.id)
+      }
+      if (seenStorageKey && typeof window !== 'undefined') {
+        try {
+          window.localStorage.setItem(seenStorageKey, JSON.stringify(Array.from(next).slice(-150)))
+        } catch {
+          // Ignore storage quota errors
+        }
+      }
+      return next
+    })
+  }
 
   useEffect(() => {
     if (!notifOpen) return undefined
@@ -63,7 +102,24 @@ export default function OperationalDashboardShell({
     }
   }, [notifOpen])
 
-  const unreadCount = notifications.filter((n) => n.unread !== false).length
+  const unreadCount = notifications.filter((n) => n.unread !== false && !seenNotifIds.has(n.id)).length
+
+  const getVisibleTabBadge = (item) => {
+    const count = Number(item.badge || 0)
+    if (count <= 0) return 0
+    if (activeTab === item.id) return 0
+    const seenCount = seenTabBadges[item.id]
+    if (seenCount != null && count <= seenCount) return 0
+    return count
+  }
+
+  const handleTabSelect = (item) => {
+    const count = Number(item.badge || 0)
+    if (count > 0) {
+      setSeenTabBadges((prev) => ({ ...prev, [item.id]: count }))
+    }
+    onSelectTab(item.id)
+  }
 
   // Close sidebar on desktop resize
   useEffect(() => {
@@ -201,11 +257,12 @@ export default function OperationalDashboardShell({
               {flatItems.map((item) => {
                 const Icon = item.icon
                 const isActive = activeTab === item.id
+                const visibleBadge = getVisibleTabBadge(item)
                 return (
                   <button
                     key={item.id}
                     type="button"
-                    onClick={() => onSelectTab(item.id)}
+                    onClick={() => handleTabSelect(item)}
                     style={{
                       display: 'inline-flex',
                       alignItems: 'center',
@@ -224,7 +281,7 @@ export default function OperationalDashboardShell({
                   >
                     <Icon size={15} style={{ color: isActive ? '#2563eb' : '#64748b' }} />
                     <span>{item.label}</span>
-                    {item.badge != null && item.badge > 0 && (
+                    {visibleBadge > 0 && (
                       <span
                         style={{
                           padding: '0.1rem 0.4rem',
@@ -236,7 +293,7 @@ export default function OperationalDashboardShell({
                           lineHeight: 1.1,
                         }}
                       >
-                        {item.badge}
+                        {visibleBadge}
                       </span>
                     )}
                   </button>
@@ -277,7 +334,13 @@ export default function OperationalDashboardShell({
               <div ref={notifRef} style={{ position: 'relative' }}>
                 <button
                   type="button"
-                  onClick={() => setNotifOpen((prev) => !prev)}
+                  onClick={() => {
+                    setNotifOpen((prev) => {
+                      const nextOpen = !prev
+                      if (nextOpen) markNotificationsSeen(notifications)
+                      return nextOpen
+                    })
+                  }}
                   title="Notifikasi"
                   aria-label={`Notifikasi (${unreadCount} baru)`}
                   aria-expanded={notifOpen}
@@ -508,17 +571,18 @@ export default function OperationalDashboardShell({
             {flatItems.map((item) => {
               const Icon = item.icon
               const isActive = activeTab === item.id
+              const visibleBadge = getVisibleTabBadge(item)
               return (
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => onSelectTab(item.id)}
+                  onClick={() => handleTabSelect(item)}
                   className={`rh-mobile-tab-pill ${isActive ? 'is-active' : ''}`}
                 >
                   <Icon size={14} />
                   <span>{item.label}</span>
-                  {item.badge != null && item.badge > 0 && (
-                    <span className="rh-pill-badge">{item.badge}</span>
+                  {visibleBadge > 0 && (
+                    <span className="rh-pill-badge">{visibleBadge}</span>
                   )}
                 </button>
               )
