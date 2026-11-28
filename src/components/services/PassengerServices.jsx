@@ -240,7 +240,14 @@ export default function PassengerServices({ userId, bookingId: initialBookingId,
     }
 
     const selectedMethod = FOOD_PAYMENT_METHODS.find(method => method.value === foodPaymentMethod)
-    toast.success(`Pembayaran simulasi ${selectedMethod?.label || 'QRIS'} berhasil. Pesanan dikirim ke pramugari!`)
+    toast.success(`Pembayaran simulasi ${selectedMethod?.label || 'QRIS'} berhasil. Pesanan dikirim ke petugas kereta!`)
+    if (selectedBooking?.schedule_id) {
+      fetch('/api/staff/sync-assignment', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ scheduleId: selectedBooking.schedule_id }),
+      }).catch(() => {})
+    }
     setQuantities({})
     setNote('')
     setFoodCheckoutStep('menu')

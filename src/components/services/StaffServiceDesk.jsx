@@ -158,12 +158,18 @@ export default function StaffServiceDesk({ scheduleIds, isAdmin = false, showOrd
                       <strong style={{ display: 'block', marginTop: '0.35rem' }}>{ORDER_STATUS_LABELS[order.status] || order.status} · Rp {Number(order.total_amount).toLocaleString('id-ID')}</strong>
                     </div>
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'start' }}>
-                      {nextStatuses.map(status => (
-                        <button key={status} className={`rh-btn ${status === 'cancelled' ? 'rh-btn-ghost' : 'rh-btn-primary'} rh-btn-sm`} type="button" disabled={processingId === order.id} onClick={() => updateOrder(order, status)}>
-                          {processingId === order.id && <RefreshCw size={13} className="rh-spin" />}
-                          {status === 'on_the_way' ? 'Dalam pengantaran' : status === 'confirmed' ? 'Konfirmasi' : status === 'preparing' ? 'Mulai siapkan' : status === 'completed' ? 'Selesai' : 'Batalkan'}
-                        </button>
-                      ))}
+                      {isAdmin ? (
+                        <span style={{ padding: '0.25rem 0.65rem', borderRadius: 999, background: '#f1f5f9', color: '#475569', fontSize: '0.74rem', fontWeight: 700 }}>
+                          Dikonfirmasi Petugas KA
+                        </span>
+                      ) : (
+                        nextStatuses.map(status => (
+                          <button key={status} className={`rh-btn ${status === 'cancelled' ? 'rh-btn-ghost' : 'rh-btn-primary'} rh-btn-sm`} type="button" disabled={processingId === order.id} onClick={() => updateOrder(order, status)}>
+                            {processingId === order.id && <RefreshCw size={13} className="rh-spin" />}
+                            {status === 'on_the_way' ? 'Dalam pengantaran' : status === 'confirmed' ? 'Konfirmasi' : status === 'preparing' ? 'Mulai siapkan' : status === 'completed' ? 'Selesai' : 'Batalkan'}
+                          </button>
+                        ))
+                      )}
                     </div>
                   </div>
                 </article>

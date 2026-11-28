@@ -1303,10 +1303,7 @@ function AdminDashboardContent() {
     const supabase = createClient()
     const channel = supabase
       .channel(`admin-live-${user.id}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'food_orders' }, (payload) => {
-        if (payload.eventType === 'INSERT') {
-          toast('Pesanan makanan baru masuk!', { icon: '🍽️' })
-        }
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'food_orders' }, () => {
         loadAdminData()
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'passenger_reports' }, (payload) => {
@@ -1326,23 +1323,22 @@ function AdminDashboardContent() {
     }
   }, [user, profile?.role, loadAdminData])
 
-  const pendingFoodOrdersCount = adminFoodOrders.filter(o => o.status === 'pending' || o.status === 'confirmed').length
   const pendingReportsCount = adminReports.filter(r => r.status === 'pending' || r.status === 'in_progress').length
-  const pendingServicesCount = pendingFoodOrdersCount + pendingReportsCount
+  const pendingServicesCount = pendingReportsCount
 
   const adminNotifications = useMemo(() => {
     const foodNotifs = adminFoodOrders
       .filter(o => ['pending', 'confirmed', 'preparing'].includes(o.status))
-      .slice(0, 8)
+      .slice(0, 6)
       .map(o => ({
         id: `adm-fo-${o.id}`,
         title: `Pesanan Makanan · ${o.order_code}`,
-        desc: `${o.passengers?.full_name || 'Penumpang'} (Kursi ${o.seats?.seat_number || '-'}) · ${formatIDR(o.total_amount)}`,
+        desc: `${o.passengers?.full_name || 'Penumpang'} (Kursi ${o.seats?.seat_number || '-'}) · Ditangani Petugas KA`,
         time: `${formatDate(o.created_at)} · ${formatTime(o.created_at)} WIB`,
-        badge: o.status === 'pending' ? 'Baru' : 'Proses',
-        badgeBg: o.status === 'pending' ? '#fff7ed' : '#eff6ff',
-        badgeColor: o.status === 'pending' ? '#ea580c' : '#1d4ed8',
-        unread: o.status === 'pending' || o.status === 'confirmed',
+        badge: 'Petugas KA',
+        badgeBg: '#f1f5f9',
+        badgeColor: '#475569',
+        unread: false,
         targetTab: 'services',
         ts: Date.parse(o.created_at || '') || 0,
       }))

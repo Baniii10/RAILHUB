@@ -103,7 +103,7 @@ const getStaffMenuGroups = ({ isGate, ticketTotal, pendingServices }) => {
         { id: 'validation', label: 'Scan Tiket', icon: TicketCheck },
         { id: 'passengers', label: 'Daftar Penumpang', icon: Users, badge: ticketTotal || 0 },
         { id: 'journey', label: 'Status Kereta', icon: Train },
-        { id: 'services', label: 'Layanan Kereta', icon: Utensils, badge: pendingServices || 0, badgeColor: '#ea580c' },
+        { id: 'services', label: 'Layanan Kereta', icon: Utensils, badge: pendingServices || 0, badgeColor: '#dc2626' },
       ],
     },
   ]
@@ -132,6 +132,7 @@ function StaffDashboardContent() {
   const [validation, setValidation] = useState(null)
   const [validating, setValidating] = useState(false)
   const validatingRef = useRef(false)
+  const syncedStaffRef = useRef(false)
   const [recentValidations, setRecentValidations] = useState([])
 
   // Journey status update state
@@ -210,6 +211,16 @@ function StaffDashboardContent() {
         setHasLoaded(true)
         return
       }
+      // 0. Ensure real DB staff_assignments exist for this conductor's train (so RLS allows food_orders & updates)
+      if (!syncedStaffRef.current && user?.id && user?.email) {
+        syncedStaffRef.current = true
+        await fetch('/api/staff/sync-assignment', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ staffId: user.id, staffEmail: user.email }),
+        }).catch(() => {})
+      }
+
       // 1. Fetch staff assignments
       const { data: dbAssignments, error: assignmentError } = await supabase
         .from('staff_assignments')
@@ -518,7 +529,7 @@ function StaffDashboardContent() {
 
   const ticketTotal = tickets.length
   const validatedTotal = tickets.filter(t => t.is_validated).length
-  const pendingOrders = foodOrders.filter(o => o.status === 'pending' || o.status === 'confirmed').length
+  const pendingOrders = foodOrders.filter(o => ['pending', 'confirmed', 'preparing', 'on_the_way'].includes(o.status)).length
   const pendingReports = reports.filter(r => r.status === 'pending' || r.status === 'in_progress').length
   const assistanceReports = reports.filter(r => ['assistance', 'medical', 'wheelchair', 'priority', 'facility'].includes(r.category) || !r.category?.includes('lost'))
   const lostFoundReports = reports.filter(r => ['lost_item', 'found_item', 'lost_and_found'].includes(r.category) || r.category?.includes('lost'))
