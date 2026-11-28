@@ -56,7 +56,7 @@ export default function StaffServiceDesk({ scheduleIds, isAdmin = false, showOrd
       let orderQuery = showOrders
         ? supabase
           .from('food_orders')
-          .select('id, order_code, schedule_id, status, total_amount, note, created_at, passengers(full_name), seats(seat_number), food_order_items(quantity, unit_price, food_products(name))')
+          .select('id, order_code, schedule_id, status, total_amount, note, created_at, schedules(status), passengers(full_name), seats(seat_number), food_order_items(quantity, unit_price, food_products(name))')
           .order('created_at', { ascending: false })
           .limit(100)
         : Promise.resolve({ data: [], error: null })
@@ -95,6 +95,11 @@ export default function StaffServiceDesk({ scheduleIds, isAdmin = false, showOrd
   }, [scheduleIds, isAdmin, showOrders, showReports])
 
   async function updateOrder(order, status) {
+    const trainStatus = order.schedules?.status || 'scheduled'
+    if (['preparing', 'on_the_way', 'completed'].includes(status) && trainStatus !== 'departed') {
+      toast.error('Kereta belum berangkat. Pesanan hanya bisa dikonfirmasi dulu sampai status kereta Berangkat.')
+      return
+    }
     setProcessingId(order.id)
     const supabase = createClient()
     const { error: updateError } = await supabase.rpc('staff_update_food_order', {
@@ -163,12 +168,22 @@ export default function StaffServiceDesk({ scheduleIds, isAdmin = false, showOrd
                           Dikonfirmasi Petugas KA
                         </span>
                       ) : (
-                        nextStatuses.map(status => (
-                          <button key={status} className={`rh-btn ${status === 'cancelled' ? 'rh-btn-ghost' : 'rh-btn-primary'} rh-btn-sm`} type="button" disabled={processingId === order.id} onClick={() => updateOrder(order, status)}>
-                            {processingId === order.id && <RefreshCw size={13} className="rh-spin" />}
-                            {status === 'on_the_way' ? 'Dalam pengantaran' : status === 'confirmed' ? 'Konfirmasi' : status === 'preparing' ? 'Mulai siapkan' : status === 'completed' ? 'Selesai' : 'Batalkan'}
-                          </button>
-                        ))
+                        nextStatuses.map(status => {
+                          const needsDeparture = ['preparing', 'on_the_way', 'completed'].includes(status) && order.schedules?.status !== 'departed'
+                          return (
+                            <button
+                              key={status}
+                              className={`rh-btn ${status === 'cancelled' ? 'rh-btn-ghost' : 'rh-btn-primary'} rh-btn-sm`}
+                              type="button"
+                              disabled={processingId === order.id || needsDeparture}
+                              title={needsDeparture ? 'Tunggu sampai kereta berangkat' : ''}
+                              onClick={() => updateOrder(order, status)}
+                            >
+                              {processingId === order.id && <RefreshCw size={13} className="rh-spin" />}
+                              {status === 'on_the_way' ? 'Dalam pengantaran' : status === 'confirmed' ? 'Konfirmasi' : status === 'preparing' ? 'Mulai siapkan' : status === 'completed' ? 'Selesai' : 'Batalkan'}
+                            </button>
+                          )
+                        })
                       )}
                     </div>
                   </div>

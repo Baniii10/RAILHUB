@@ -310,7 +310,7 @@ function StaffDashboardContent() {
 
       let foodQuery = supabase
         .from('food_orders')
-        .select('id, order_code, schedule_id, status, total_amount, note, created_at, passengers(full_name), seats(seat_number), food_order_items(quantity, unit_price, food_products(name))')
+        .select('id, order_code, schedule_id, status, total_amount, note, created_at, schedules(status, departure_time), passengers(full_name), seats(seat_number), food_order_items(quantity, unit_price, food_products(name))')
         .order('created_at', { ascending: false })
         .limit(150)
 
@@ -475,6 +475,13 @@ function StaffDashboardContent() {
 
   // Update Food Order status
   async function updateOrderStatus(orderId, newStatus) {
+    const targetOrder = foodOrders.find(o => o.id === orderId)
+    const relatedJourney = journeys.find(j => j.schedule_id === targetOrder?.schedule_id)
+    const trainStatus = relatedJourney?.schedules?.status || targetOrder?.schedules?.status || 'scheduled'
+    if (['preparing', 'on_the_way', 'completed'].includes(newStatus) && trainStatus !== 'departed') {
+      toast.error('Kereta belum berangkat. Pesanan hanya bisa dikonfirmasi dulu, lalu disiapkan setelah status kereta Berangkat.')
+      return
+    }
     const supabase = createClient()
     const { error: err } = await supabase.rpc('staff_update_food_order', {
       p_order_id: orderId,
@@ -1591,7 +1598,11 @@ function StaffDashboardContent() {
                   <div style={{ display: 'grid', gap: '1rem' }}>
                     {foodOrders
                       .filter(o => orderFilter === 'all' || o.status === orderFilter)
-                      .map(order => (
+                      .map(order => {
+                        const relatedJourney = journeys.find(j => j.schedule_id === order.schedule_id)
+                        const trainStatus = relatedJourney?.schedules?.status || order.schedules?.status || 'scheduled'
+                        const isTrainDeparted = trainStatus === 'departed'
+                        return (
                         <article key={order.id} style={{ border: '1px solid var(--rh-border)', borderRadius: 12, padding: '1.15rem', background: 'var(--rh-surface)' }}>
                           <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', marginBottom: '0.75rem' }}>
                             <div>
@@ -1627,30 +1638,56 @@ function StaffDashboardContent() {
                             )}
                           </div>
 
-                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', justifyContent: 'flex-end' }}>
-                            {order.status === 'pending' && (
-                              <button type="button" className="rh-btn rh-btn-primary rh-btn-sm" onClick={() => updateOrderStatus(order.id, 'confirmed')}>
-                                Konfirmasi Pesanan
-                              </button>
-                            )}
-                            {order.status === 'confirmed' && (
-                              <button type="button" className="rh-btn rh-btn-primary rh-btn-sm" onClick={() => updateOrderStatus(order.id, 'preparing')}>
-                                Mulai Siapkan
-                              </button>
-                            )}
-                            {order.status === 'preparing' && (
-                              <button type="button" className="rh-btn rh-btn-accent rh-btn-sm" onClick={() => updateOrderStatus(order.id, 'on_the_way')}>
-                                Antar ke Kursi
-                              </button>
-                            )}
-                            {order.status === 'on_the_way' && (
-                              <button type="button" className="rh-btn rh-btn-success rh-btn-sm" onClick={() => updateOrderStatus(order.id, 'completed')}>
-                                Selesai Diantar
-                              </button>
-                            )}
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center', justifyContent: 'space-between' }}>
+                            {!isTrainDeparted && ['confirmed', 'preparing', 'on_the_way'].includes(order.status) ? (
+                              <span style={{ fontSize: '0.78rem', color: '#b45309', background: '#fef3c7', border: '1px solid #fde68a', padding: '0.3rem 0.65rem', borderRadius: 8, fontWeight: 600 }}>
+                                Kereta belum berangkat — makanan baru bisa disiapkan setelah status kereta Berangkat.
+                              </span>
+                            ) : <span />}
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
+                              {order.status === 'pending' && (
+                                <button type="button" className="rh-btn rh-btn-primary rh-btn-sm" onClick={() => updateOrderStatus(order.id, 'confirmed')}>
+                                  Konfirmasi Pesanan
+                                </button>
+                              )}
+                              {order.status === 'confirmed' && (
+                                <button
+                                  type="button"
+                                  className="rh-btn rh-btn-primary rh-btn-sm"
+                                  disabled={!isTrainDeparted}
+                                  title={!isTrainDeparted ? 'Tunggu sampai kereta berangkat' : ''}
+                                  onClick={() => updateOrderStatus(order.id, 'preparing')}
+                                >
+                                  Mulai Siapkan
+                                </button>
+                              )}
+                              {order.status === 'preparing' && (
+                                <button
+                                  type="button"
+                                  className="rh-btn rh-btn-accent rh-btn-sm"
+                                  disabled={!isTrainDeparted}
+                                  title={!isTrainDeparted ? 'Tunggu sampai kereta berangkat' : ''}
+                                  onClick={() => updateOrderStatus(order.id, 'on_the_way')}
+                                >
+                                  Antar ke Kursi
+                                </button>
+                              )}
+                              {order.status === 'on_the_way' && (
+                                <button
+                                  type="button"
+                                  className="rh-btn rh-btn-success rh-btn-sm"
+                                  disabled={!isTrainDeparted}
+                                  title={!isTrainDeparted ? 'Tunggu sampai kereta berangkat' : ''}
+                                  onClick={() => updateOrderStatus(order.id, 'completed')}
+                                >
+                                  Selesai Diantar
+                                </button>
+                              )}
+                            </div>
                           </div>
                         </article>
-                      ))}
+                        )
+                      })}
                   </div>
                 )}
               </section>
