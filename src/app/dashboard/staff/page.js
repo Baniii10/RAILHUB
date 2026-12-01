@@ -43,6 +43,12 @@ import { getJourneyStatusLabel, getNextJourneyStatuses, JOURNEY_STATUSES } from 
 import { formatDate, formatIDR, formatTime } from '@/lib/utils/formatters'
 import { exportStyledExcel } from '@/lib/utils/exportReport'
 import { getBundledStaffByEmail } from '@/lib/data/staffAccounts'
+import {
+  AdminFilterBar,
+  AdminPagination,
+  AdminTableRegion,
+  usePagination,
+} from '@/components/ui/AdminDataControls'
 
 const STATUS_COLORS = {
   scheduled: ['var(--rh-info-light)', 'var(--rh-info)'],
@@ -609,6 +615,8 @@ function StaffDashboardContent() {
       return matchesSearch && matchesSchedule && matchesValidated
     })
   }, [tickets, passengerSearch, passengerScheduleFilter, passengerValidatedFilter])
+
+  const ticketsPagination = usePagination(filteredTickets, 15)
 
   // Carriage class distribution for charts
   const carriageClassCounts = useMemo(() => {
@@ -1272,105 +1280,104 @@ function StaffDashboardContent() {
                 </div>
               </div>
 
-              {/* Filters */}
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '1.25rem' }}>
-                <label className="rh-input-group" style={{ flex: '1 1 250px', margin: 0 }}>
-                  <span className="rh-label-text">Cari Penumpang / Tiket</span>
-                  <span style={{ position: 'relative', display: 'block' }}>
-                    <Search size={16} style={{ position: 'absolute', top: '50%', left: 12, transform: 'translateY(-50%)', color: 'var(--rh-text-3)' }} />
-                    <input
-                      className="rh-input"
-                      style={{ paddingLeft: 36 }}
-                      placeholder="Nama, No. KTP, Kode Tiket, Kursi…"
-                      value={passengerSearch}
-                      onChange={e => setPassengerSearch(e.target.value)}
-                    />
-                  </span>
-                </label>
+              {/* Clean Filter Bar */}
+              <AdminFilterBar
+                searchValue={passengerSearch}
+                onSearchChange={(val) => { setPassengerSearch(val); ticketsPagination.setPage(1) }}
+                searchPlaceholder="Cari nama, No. KTP, kode tiket, atau kursi..."
+                searchLabel="Cari penumpang atau tiket"
+                activeFilterCount={
+                  (passengerSearch.trim() ? 1 : 0)
+                  + (passengerScheduleFilter !== 'all' ? 1 : 0)
+                  + (passengerValidatedFilter !== 'all' ? 1 : 0)
+                }
+                onReset={() => {
+                  setPassengerSearch('')
+                  setPassengerScheduleFilter('all')
+                  setPassengerValidatedFilter('all')
+                  ticketsPagination.setPage(1)
+                }}
+                resultText={`${filteredTickets.length} penumpang`}
+              >
+                <select
+                  className="rh-admin-compact-select"
+                  aria-label="Filter jadwal kereta"
+                  value={passengerScheduleFilter}
+                  onChange={e => { setPassengerScheduleFilter(e.target.value); ticketsPagination.setPage(1) }}
+                >
+                  <option value="all">Semua Jadwal</option>
+                  {visibleJourneys.map(j => (
+                    <option key={j.schedule_id} value={j.schedule_id}>
+                      {j.schedules?.trains?.name} · {formatDate(j.schedules?.departure_time)} {formatTime(j.schedules?.departure_time)}
+                    </option>
+                  ))}
+                </select>
 
-                <label className="rh-input-group" style={{ flex: '1 1 200px', margin: 0 }}>
-                  <span className="rh-label-text">Pilih Jadwal</span>
-                  <select
-                    className="rh-input"
-                    value={passengerScheduleFilter}
-                    onChange={e => setPassengerScheduleFilter(e.target.value)}
-                  >
-                    <option value="all">Semua Jadwal</option>
-                    {visibleJourneys.map(j => (
-                      <option key={j.schedule_id} value={j.schedule_id}>
-                        {j.schedules?.trains?.name} · {formatDate(j.schedules?.departure_time)} {formatTime(j.schedules?.departure_time)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <label className="rh-input-group" style={{ flex: '0 1 180px', margin: 0 }}>
-                  <span className="rh-label-text">Status Cek Tiket</span>
-                  <select
-                    className="rh-input"
-                    value={passengerValidatedFilter}
-                    onChange={e => setPassengerValidatedFilter(e.target.value)}
-                  >
-                    <option value="all">Semua Status</option>
-                    <option value="validated">Sudah Dicek</option>
-                    <option value="unvalidated">Belum Dicek</option>
-                  </select>
-                </label>
-              </div>
+                <select
+                  className="rh-admin-compact-select"
+                  aria-label="Filter status cek tiket"
+                  value={passengerValidatedFilter}
+                  onChange={e => { setPassengerValidatedFilter(e.target.value); ticketsPagination.setPage(1) }}
+                >
+                  <option value="all">Semua Status</option>
+                  <option value="validated">Sudah Dicek</option>
+                  <option value="unvalidated">Belum Dicek</option>
+                </select>
+              </AdminFilterBar>
 
               {/* Manifest Table */}
-              <div style={{ overflowX: 'auto' }}>
-                <table style={{ width: '100%', minWidth: 780, borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.88rem' }}>
+              <AdminTableRegion label="Tabel daftar penumpang kereta">
+                <table className="rh-admin-table" style={{ minWidth: 760 }}>
                   <thead>
-                    <tr style={{ borderBottom: '2px solid var(--rh-border)', color: 'var(--rh-text-2)', fontSize: '0.8rem', textTransform: 'uppercase' }}>
-                      <th style={{ padding: '0.75rem 0.5rem' }}>Tempat Duduk</th>
-                      <th style={{ padding: '0.75rem 0.5rem' }}>Nama Penumpang</th>
-                      <th style={{ padding: '0.75rem 0.5rem' }}>No. Tiket</th>
-                      <th style={{ padding: '0.75rem 0.5rem' }}>Perjalanan</th>
-                      <th style={{ padding: '0.75rem 0.5rem' }}>Status</th>
-                      <th style={{ padding: '0.75rem 0.5rem', textAlign: 'right' }}>Aksi</th>
+                    <tr>
+                      <th>Tempat Duduk</th>
+                      <th>Nama Penumpang</th>
+                      <th>No. Tiket</th>
+                      <th>Perjalanan</th>
+                      <th>Status</th>
+                      <th style={{ textAlign: 'right' }}>Aksi</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {filteredTickets.length === 0 ? (
+                    {ticketsPagination.pageItems.length === 0 ? (
                       <tr>
-                        <td colSpan={6} style={{ textAlign: 'center', padding: '2rem', color: 'var(--rh-text-2)' }}>
+                        <td colSpan={6} style={{ textAlign: 'center', padding: '2rem', color: '#64748b' }}>
                           Tidak ada data penumpang yang cocok dengan filter.
                         </td>
                       </tr>
                     ) : (
-                      filteredTickets.map(t => {
+                      ticketsPagination.pageItems.map(t => {
                         const seat = t.seats
                         const carriage = seat?.carriages
                         const passenger = t.passengers
                         const schedule = t.schedules
 
                         return (
-                          <tr key={t.id} style={{ borderBottom: '1px solid var(--rh-border)' }}>
-                            <td style={{ padding: '0.85rem 0.5rem' }}>
-                              <strong style={{ color: 'var(--rh-primary)', fontSize: '1rem' }}>
+                          <tr key={t.id}>
+                            <td>
+                              <strong style={{ color: 'var(--rh-primary)', fontSize: '0.96rem' }}>
                                 {seat?.seat_number || '-'}
                               </strong>
-                              <small style={{ display: 'block', color: 'var(--rh-text-2)' }}>
+                              <small style={{ display: 'block', color: '#64748b', fontSize: '0.74rem' }}>
                                 {carriage?.carriage_class || carriage?.class || 'Eksekutif'} {carriage?.carriage_number ? `(${carriage.carriage_number})` : ''}
                               </small>
                             </td>
-                            <td style={{ padding: '0.85rem 0.5rem' }}>
+                            <td>
                               <strong>{passenger?.full_name || 'Penumpang'}</strong>
                               {(passenger?.id_card_number || passenger?.identity_number) && (
-                                <small style={{ display: 'block', color: 'var(--rh-text-3)' }}>
+                                <small style={{ display: 'block', color: '#64748b', fontSize: '0.74rem' }}>
                                   NIK: {passenger.id_card_number || passenger.identity_number}
                                 </small>
                               )}
                             </td>
-                            <td style={{ padding: '0.85rem 0.5rem' }}>
+                            <td>
                               <span className="rh-mono" style={{ fontWeight: 700 }}>{t.ticket_number}</span>
                             </td>
-                            <td style={{ padding: '0.85rem 0.5rem' }}>
+                            <td>
                               <span>{schedule?.trains?.name}</span>
-                              <small style={{ display: 'block', color: 'var(--rh-text-2)' }}>{schedule?.routes?.name}</small>
+                              <small style={{ display: 'block', color: '#64748b', fontSize: '0.74rem' }}>{schedule?.routes?.name}</small>
                             </td>
-                            <td style={{ padding: '0.85rem 0.5rem' }}>
+                            <td>
                               {t.is_validated ? (
                                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '0.2rem 0.6rem', borderRadius: 999, background: 'var(--rh-success-light)', color: 'var(--rh-success)', fontSize: '0.75rem', fontWeight: 700 }}>
                                   <CheckCircle2 size={12} /> Tervalidasi
@@ -1381,7 +1388,7 @@ function StaffDashboardContent() {
                                 </span>
                               )}
                             </td>
-                            <td style={{ padding: '0.85rem 0.5rem', textAlign: 'right' }}>
+                            <td style={{ textAlign: 'right' }}>
                               {!t.is_validated ? (
                                 <button
                                   type="button"
@@ -1392,7 +1399,7 @@ function StaffDashboardContent() {
                                   Validasi Cepat
                                 </button>
                               ) : (
-                                <span style={{ color: 'var(--rh-text-3)', fontSize: '0.75rem' }}>
+                                <span style={{ color: '#64748b', fontSize: '0.75rem' }}>
                                   {t.validated_at ? formatTime(t.validated_at) : 'OK'}
                                 </span>
                               )}
@@ -1403,7 +1410,19 @@ function StaffDashboardContent() {
                     )}
                   </tbody>
                 </table>
-              </div>
+              </AdminTableRegion>
+
+              <AdminPagination
+                currentPage={ticketsPagination.currentPage}
+                totalPages={ticketsPagination.totalPages}
+                totalItems={ticketsPagination.totalItems}
+                pageSize={ticketsPagination.pageSize}
+                startIndex={ticketsPagination.startIndex}
+                endIndex={ticketsPagination.endIndex}
+                onPageChange={ticketsPagination.setPage}
+                onPageSizeChange={ticketsPagination.setPageSize}
+                itemLabel="penumpang"
+              />
             </section>
           )}
 

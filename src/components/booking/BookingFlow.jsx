@@ -1,9 +1,9 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { Accessibility, ArrowLeft, Check, ChevronRight, LoaderCircle, Mail, Phone, ShieldCheck, Train, User, UserRound, Users } from 'lucide-react'
+import { Accessibility, AlertTriangle, ArrowLeft, Check, ChevronRight, LoaderCircle, Mail, Phone, RefreshCw, ShieldCheck, Train, User, UserRound, Users } from 'lucide-react'
 import toast from 'react-hot-toast'
 import Navbar from '@/components/layout/Navbar'
 import { useAuth } from '@/contexts/AuthContext'
@@ -79,39 +79,123 @@ export default function BookingFlow({
     return Array.from({ length: passengerCount }, blankPassenger)
   })
   const [submitting, setSubmitting] = useState(false)
+  const [refreshingSeats, setRefreshingSeats] = useState(false)
+  const [seatConflictNotice, setSeatConflictNotice] = useState('')
   const [now, setNow] = useState(0)
   const [step, setStep] = useState('details')
   const [detailsAttempted, setDetailsAttempted] = useState(false)
   const stepHeadingRef = useRef(null)
   const passengerDetailsRef = useRef(null)
+  const submittingRef = useRef(false)
+  const selectedSeatsRef = useRef(selectedSeats)
 
   useEffect(() => {
-    let active = true
+    selectedSeatsRef.current = selectedSeats
+  }, [selectedSeats])
+
+  const fetchJourney = useCallback(async ({ silent = false, notifyConflict = true } = {}) => {
     const supabase = createClient()
+    if (silent) setRefreshingSeats(true)
+    try {
+      const { data, error } = await supabase.rpc('get_schedule_booking_data', {
+        p_schedule_id: scheduleId,
+      })
 
-    async function loadJourney() {
-      try {
-        const { data, error } = await supabase.rpc('get_schedule_booking_data', {
-          p_schedule_id: scheduleId,
-        })
+      if (error) throw error
+      if (!data?.schedule) throw new Error('Jadwal tidak ditemukan.')
 
-        if (!active) return
+      setJourney(data)
+      setLoadError('')
 
-        if (error) throw error
-        if (!data?.schedule) throw new Error('Jadwal tidak ditemukan.')
-        setJourney(data)
-        const classes = (data.fares || []).map(fare => fare.carriage_class)
-        setSelectedClass(current => classes.includes(current) ? current : (classes[0] || ''))
-      } catch (err) {
-        if (!active) return
+      const classes = (data.fares || []).map(f => f.carriage_class)
+      setSelectedClass(current => (classes.includes(current) ? current : (classes[0] || '')))
+
+      // Synchronize currently selected seats against latest DB availability to prevent collisions
+      const seatById = new Map((data.seats || []).map(seat => [seat.id, seat]))
+      const currentSelected = selectedSeatsRef.current
+      if (currentSelected.length > 0) {
+        const unavailableSelected = currentSelected
+          .map(id => seatById.get(id))
+          .filter(seat => !seat || !seat.is_available)
+
+        if (unavailableSelected.length > 0) {
+          const takenLabels = unavailableSelected
+            .map(seat => seat?.seat_number)
+            .filter(Boolean)
+          setSelectedSeats(prev => prev.filter(id => seatById.get(id)?.is_available))
+          const msg = takenLabels.length > 0
+            ? `Kursi ${takenLabels.join(', ')} baru saja dipesan oleh penumpang lain pada jadwal ini. Silakan pilih kursi tersedia lainnya.`
+            : 'Sebagian kursi yang Anda pilih baru saja dipesan penumpang lain. Silakan pilih kursi pengganti.'
+          setSeatConflictNotice(msg)
+          if (notifyConflict) {
+            toast.error(msg)
+          }
+        }
+      }
+
+      return data
+    } catch (err) {
+      if (!silent) {
         setJourney(null)
         setLoadError(`Jadwal tidak dapat dimuat: ${err.message || 'Terjadi kesalahan.'}`)
       }
+      return null
+    } finally {
+      if (silent) setRefreshingSeats(false)
+    }
+  }, [scheduleId])
+
+  useEffect(() => {
+    let active = true
+    const timer = window.setTimeout(() => {
+      if (active) {
+        fetchJourney({ silent: false, notifyConflict: false })
+      }
+    }, 0)
+    return () => {
+      active = false
+      window.clearTimeout(timer)
+    }
+  }, [fetchJourney])
+
+  // Real-time seat sync + 15s polling fallback while on the seat picker so two users on the same schedule stay synced
+  useEffect(() => {
+    if (!scheduleId) return undefined
+    const supabase = createClient()
+    let debounceTimer = null
+    const triggerRefresh = () => {
+      if (debounceTimer) window.clearTimeout(debounceTimer)
+      debounceTimer = window.setTimeout(() => {
+        fetchJourney({ silent: true, notifyConflict: true })
+      }, 250)
     }
 
-    loadJourney()
-    return () => { active = false }
-  }, [scheduleId])
+    const channel = supabase
+      .channel(`schedule-seats-${scheduleId}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'booking_seats', filter: `schedule_id=eq.${scheduleId}` },
+        triggerRefresh
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'bookings', filter: `schedule_id=eq.${scheduleId}` },
+        triggerRefresh
+      )
+      .subscribe()
+
+    const pollTimer = step === 'seats'
+      ? window.setInterval(() => {
+        fetchJourney({ silent: true, notifyConflict: true })
+      }, 15000)
+      : null
+
+    return () => {
+      if (debounceTimer) window.clearTimeout(debounceTimer)
+      if (pollTimer) window.clearInterval(pollTimer)
+      supabase.removeChannel(channel)
+    }
+  }, [scheduleId, step, fetchJourney])
 
   const fare = journey?.fares?.find(item => item.carriage_class === selectedClass)
   const seats = useMemo(
@@ -182,6 +266,7 @@ export default function BookingFlow({
       toast.error(`Kursi ${seat.seat_number} sudah terisi oleh penumpang lain.`)
       return
     }
+    setSeatConflictNotice('')
     setSelectedSeats(current => {
       if (current.includes(seat.id)) return current.filter(id => id !== seat.id)
       if (current.length >= passengerCount) {
@@ -208,18 +293,22 @@ export default function BookingFlow({
       })
       return
     }
+    setSeatConflictNotice('')
     setStep('seats')
+    // Always pull fresh seat availability right when user enters the seat map
+    fetchJourney({ silent: true, notifyConflict: true })
   }
 
   async function submitBooking(event) {
     event.preventDefault()
-    if (!user || !journey || !fare) return
+    if (!user || !journey || !fare || submittingRef.current) return
     if (bookingClosed) {
       toast.error('Pemesanan online ditutup 1 jam sebelum keberangkatan. Silakan gunakan loket stasiun.')
       return
     }
-    if (selectedSeats.length !== passengerCount) {
-      toast.error(`Pilih ${passengerCount} kursi terlebih dahulu.`)
+    const uniqueSeatIds = [...new Set(selectedSeats)]
+    if (uniqueSeatIds.length !== passengerCount) {
+      toast.error(`Pilih ${passengerCount} kursi yang berbeda terlebih dahulu.`)
       return
     }
     if (passengers.some(passenger => !passenger.fullName.trim() || !passenger.identity.trim())) {
@@ -227,20 +316,66 @@ export default function BookingFlow({
       return
     }
 
+    submittingRef.current = true
     setSubmitting(true)
+    setSeatConflictNotice('')
+
+    // Pre-submit freshness check so stale UI selections are caught gracefully
+    const freshJourney = await fetchJourney({ silent: true, notifyConflict: false })
+    if (freshJourney?.seats) {
+      const freshSeatMap = new Map(freshJourney.seats.map(s => [s.id, s]))
+      const takenNow = uniqueSeatIds
+        .map(id => freshSeatMap.get(id))
+        .filter(s => !s || !s.is_available || s.carriage_class !== selectedClass)
+
+      if (takenNow.length > 0) {
+        const takenLabels = takenNow.map(s => s?.seat_number).filter(Boolean)
+        const conflictMsg = takenLabels.length > 0
+          ? `Kursi ${takenLabels.join(', ')} baru saja dipesan oleh penumpang lain pada jadwal ini. Silakan pilih kursi lain.`
+          : 'Sebagian kursi yang dipilih baru saja terisi. Denah telah diperbarui, silakan pilih kursi lain.'
+        setSelectedSeats(prev => prev.filter(id => {
+          const s = freshSeatMap.get(id)
+          return s && s.is_available && s.carriage_class === selectedClass
+        }))
+        setSeatConflictNotice(conflictMsg)
+        toast.error(conflictMsg)
+        submittingRef.current = false
+        setSubmitting(false)
+        return
+      }
+    }
+
     const supabase = createClient()
     const { data, error } = await supabase.rpc('create_booking_for_current_user', {
       p_schedule_id: scheduleId,
       p_carriage_class: selectedClass,
-      p_seat_ids: selectedSeats,
+      p_seat_ids: uniqueSeatIds,
       p_passenger_names: passengers.map(passenger => passenger.fullName.trim()),
       p_passenger_ids: passengers.map(passenger => passenger.identity.trim()),
       p_passenger_phones: passengers.map(passenger => passenger.phone.trim()),
     })
 
     if (error) {
+      submittingRef.current = false
       setSubmitting(false)
-      toast.error(`Booking gagal dibuat: ${error.message}`)
+      const rawMsg = error.message || ''
+      const isSeatCollision =
+        rawMsg.includes('ERR_SEAT_ALREADY_BOOKED')
+        || /already\s+booked|baru\s+saja\s+dipesan|unique|duplicate/i.test(rawMsg)
+        || error.code === '23505'
+
+      if (isSeatCollision) {
+        const cleaned = rawMsg.replace(/^ERR_SEAT_ALREADY_BOOKED:\s*/i, '').trim()
+        const friendlyMsg = cleaned && /kursi/i.test(cleaned)
+          ? cleaned
+          : 'Salah satu kursi yang Anda pilih baru saja dipesan oleh penumpang lain pada jadwal ini. Denah telah diperbarui — silakan pilih kursi lain.'
+        setSeatConflictNotice(friendlyMsg)
+        toast.error(friendlyMsg)
+        await fetchJourney({ silent: true, notifyConflict: false })
+        return
+      }
+
+      toast.error(`Booking gagal dibuat: ${rawMsg}`)
       return
     }
 
@@ -512,10 +647,42 @@ export default function BookingFlow({
                         <div className="rh-seat-picker-heading">
                           <div>
                             <h2 className="rh-h4">Pilih gerbong dan kursi</h2>
-                            <p>Pilih gerbong terlebih dahulu, lalu pilih {passengerCount} kursi.</p>
+                            <p>Pilih gerbong terlebih dahulu, lalu pilih {passengerCount} kursi. Status kursi disinkronkan secara langsung.</p>
                           </div>
-                          <span className="rh-badge rh-badge-primary">{selectedSeats.length}/{passengerCount} kursi</span>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                            <button
+                              type="button"
+                              className="rh-btn rh-btn-ghost rh-btn-sm"
+                              onClick={() => fetchJourney({ silent: true, notifyConflict: true })}
+                              disabled={refreshingSeats}
+                              title="Segarkan ketersediaan kursi terbaru"
+                            >
+                              <RefreshCw size={14} className={refreshingSeats ? 'rh-spin' : ''} />
+                              {refreshingSeats ? 'Memeriksa…' : 'Segarkan'}
+                            </button>
+                            <span className="rh-badge rh-badge-primary">{selectedSeats.length}/{passengerCount} kursi</span>
+                          </div>
                         </div>
+                        {seatConflictNotice && (
+                          <div
+                            role="alert"
+                            style={{
+                              marginTop: '0.75rem',
+                              padding: '0.75rem 0.95rem',
+                              borderRadius: 10,
+                              background: '#fef2f2',
+                              border: '1px solid #fecaca',
+                              color: '#b91c1c',
+                              fontSize: '0.84rem',
+                              display: 'flex',
+                              alignItems: 'flex-start',
+                              gap: '0.55rem',
+                            }}
+                          >
+                            <AlertTriangle size={16} style={{ flexShrink: 0, marginTop: 2 }} aria-hidden="true" />
+                            <span>{seatConflictNotice}</span>
+                          </div>
+                        )}
                         <div className="rh-seat-legend" aria-label="Keterangan status kursi">
                           <span><i className="is-available" /> Tersedia</span>
                           <span><i className="is-selected" /> Pilihan Anda</span>

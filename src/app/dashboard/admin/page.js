@@ -55,6 +55,13 @@ import { getJourneyStatusLabel, JOURNEY_STATUSES } from '@/lib/operations/journe
 import { isRealUserAccount, getAccountTypeInfo } from '@/lib/utils/account-detector'
 import { PRE_BUNDLED_STAFF, getBundledStaffForTrain, DEFAULT_STAFF_PASSWORD } from '@/lib/data/staffAccounts'
 import { DonutProgress, HorizontalBarChart, SegmentedStatusBar } from '@/components/ui/OperationalCharts'
+import {
+  AdminFilterBar,
+  AdminPagination,
+  AdminSegmentedFilter,
+  AdminTableRegion,
+  usePagination,
+} from '@/components/ui/AdminDataControls'
 
 const bookingStatusLabels = {
   pending: 'Menunggu pembayaran',
@@ -101,6 +108,13 @@ function addDateDays(dateValue, days) {
   const [year, month, day] = dateValue.split('-').map(Number)
   const date = new Date(Date.UTC(year, month - 1, day + days))
   return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}-${String(date.getUTCDate()).padStart(2, '0')}`
+}
+
+function toJakartaDateKey(iso) {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  return jakartaDateInputValue(d)
 }
 
 function getTripOperationalCategory(schedule, nowTime = new Date()) {
@@ -248,6 +262,7 @@ function AdminDashboardContent() {
   const [newRouteDuration, setNewRouteDuration] = useState(360)
 
   // Add Station State
+  const [stationModalOpen, setStationModalOpen] = useState(false)
   const [addingStation, setAddingStation] = useState(false)
   const [newStationCode, setNewStationCode] = useState('')
   const [newStationName, setNewStationName] = useState('')
@@ -256,12 +271,22 @@ function AdminDashboardContent() {
   const [stationSearch, setStationSearch] = useState('')
   const [stationProvinceFilter, setStationProvinceFilter] = useState('all')
 
-  // Staff Assignment State
+  // Master Data Filters (Trains & Routes)
+  const [trainSearch, setTrainSearch] = useState('')
+  const [trainClassFilter, setTrainClassFilter] = useState('all')
+  const [routeSearch, setRouteSearch] = useState('')
+
+  // Staff Sub-Tabs & Assignment State
+  const [staffSubTab, setStaffSubTab] = useState('catalog') // 'catalog' | 'assignments' | 'accounts'
+  const [assignmentFormOpen, setAssignmentFormOpen] = useState(false)
+  const [assignmentSearch, setAssignmentSearch] = useState('')
+  const [staffAccountSearch, setStaffAccountSearch] = useState('')
+  const [staffAccountTypeFilter, setStaffAccountTypeFilter] = useState('all')
   const [selectedStaffId, setSelectedStaffId] = useState('')
   const [selectedScheduleId, setSelectedScheduleId] = useState('')
   const [assigning, setAssigning] = useState(false)
 
-  // Financial Report State
+  // Financial Report State & Transaction Filters
   const [financialData, setFinancialData] = useState({
     ticketRevenue: 0,
     foodRevenue: 0,
@@ -272,15 +297,23 @@ function AdminDashboardContent() {
   })
   const [financialLoading, setFinancialLoading] = useState(false)
   const [financialCategoryFilter, setFinancialCategoryFilter] = useState('all')
+  const [financialSearch, setFinancialSearch] = useState('')
+  const [financialStatusFilter, setFinancialStatusFilter] = useState('all')
+  const [financialMethodFilter, setFinancialMethodFilter] = useState('all')
+  const [financialDatePreset, setFinancialDatePreset] = useState('all') // 'all' | 'today' | '7d' | '30d' | 'custom'
+  const [financialDateFrom, setFinancialDateFrom] = useState('')
+  const [financialDateTo, setFinancialDateTo] = useState('')
 
-  // Search in Bookings and Users
+  // Search & Filters in Bookings, Users, Manifest
   const [bookingSearch, setBookingSearch] = useState('')
   const [bookingStatusFilter, setBookingStatusFilter] = useState('all')
+  const [bookingDateFrom, setBookingDateFrom] = useState('')
+  const [bookingDateTo, setBookingDateTo] = useState('')
   const [userSearch, setUserSearch] = useState('')
+  const [userRoleFilter, setUserRoleFilter] = useState('all')
+  const [manifestSearch, setManifestSearch] = useState('')
 
-  // Staff Catalog & Pre-bundled Testing Credentials
-  const [staffCatalogSearch, setStaffCatalogSearch] = useState('')
-  const [staffCatalogTypeFilter, setStaffCatalogTypeFilter] = useState('all') // 'all' | 'conductor' | 'gate'
+  // Staff Catalog & Auto-bundling
   const [autoBundling, setAutoBundling] = useState(false)
 
   // Auto-bundle all schedules in database with staff
@@ -954,6 +987,7 @@ function AdminDashboardContent() {
       setNewStationCode('')
       setNewStationName('')
       setNewStationCity('')
+      setStationModalOpen(false)
       loadAdminData()
     } catch (err) {
       toast.error(`Gagal menambahkan stasiun: ${err.message}`)
@@ -1013,14 +1047,50 @@ function AdminDashboardContent() {
     }
   }
 
-  // Export Financial Excel Report
+  // Export Financial Excel Report (exports currently filtered transactions)
   const handleExportFinancialCSV = () => {
-    if (!financialData.transactions.length) {
-      toast.error('Tidak ada data transaksi keuangan untuk diekspor.')
+    const q = financialSearch.trim().toLowerCase()
+    const rowsToExport = (financialData.transactions || []).filter(tx => {
+      if (financialCategoryFilter !== 'all' && tx.type !== financialCategoryFilter) return false
+      if (financialStatusFilter !== 'all' && tx.status !== financialStatusFilter) return false
+      if (financialMethodFilter !== 'all') {
+        const txMethodKey = tx.methodKey || String(tx.method || '').toLowerCase()
+        if (txMethodKey !== financialMethodFilter) return false
+      }
+      if (financialDateFrom || financialDateTo) {
+        const txDateKey = toJakartaDateKey(tx.date)
+        if (financialDateFrom && (!txDateKey || txDateKey < financialDateFrom)) return false
+        if (financialDateTo && (!txDateKey || txDateKey > financialDateTo)) return false
+      }
+      if (q) {
+        return [
+          tx.code,
+          tx.description,
+          tx.typeLabel,
+          tx.method,
+          tx.statusLabel,
+          tx.customerName,
+          tx.customerEmail,
+        ].some(v => v?.toLowerCase().includes(q))
+      }
+      return true
+    })
+    if (!rowsToExport.length) {
+      toast.error('Tidak ada data transaksi keuangan yang cocok untuk diekspor.')
       return
     }
 
-    const totalNominal = financialData.transactions.reduce((sum, t) => sum + Number(t.amount || 0), 0)
+    let ticketRev = 0
+    let foodRev = 0
+    let refundDed = 0
+    for (const t of rowsToExport) {
+      const amt = Number(t.amount || 0)
+      if (t.type === 'ticket' && t.status === 'paid') ticketRev += amt
+      else if (t.type === 'food') foodRev += amt
+      else if (t.type === 'refund') refundDed += amt
+    }
+    const netRev = Math.max(0, ticketRev + foodRev - refundDed)
+    const totalNominal = rowsToExport.reduce((sum, t) => sum + (t.type === 'refund' ? -Number(t.amount || 0) : Number(t.amount || 0)), 0)
     exportStyledExcel({
       filename: `laporan_keuangan_railhub_${jakartaDateInputValue()}`,
       sheetName: 'Laporan Keuangan',
@@ -1028,9 +1098,10 @@ function AdminDashboardContent() {
       subtitle: 'Rekapitulasi transaksi tiket, makanan kereta, dan pengembalian dana',
       exportedBy: profile?.full_name || user?.email || 'Admin Operasional',
       metadata: [
-        ['Pendapatan Tiket', formatIDR(financialData.ticketRevenue || 0)],
-        ['Pendapatan Makanan', formatIDR(financialData.foodRevenue || 0)],
-        ['Pendapatan Bersih', formatIDR(financialData.netRevenue || totalNominal)],
+        ['Jumlah Transaksi', `${rowsToExport.length} transaksi`],
+        ['Pendapatan Tiket', formatIDR(ticketRev)],
+        ['Pendapatan Makanan', formatIDR(foodRev)],
+        ['Pendapatan Bersih', formatIDR(netRev)],
       ],
       columns: [
         { label: 'No', align: 'center', format: 'number' },
@@ -1042,7 +1113,7 @@ function AdminDashboardContent() {
         { label: 'Jumlah (IDR)', format: 'currency' },
         { label: 'Status', format: 'status' },
       ],
-      rows: financialData.transactions.map((t, idx) => [
+      rows: rowsToExport.map((t, idx) => [
         idx + 1,
         new Date(t.date).toLocaleString('id-ID'),
         t.typeLabel || '-',
@@ -1052,7 +1123,7 @@ function AdminDashboardContent() {
         Number(t.amount || 0),
         t.statusLabel || '-',
       ]),
-      summaryRow: ['', '', '', '', '', 'TOTAL NOMINAL', totalNominal, ''],
+      summaryRow: ['', '', '', '', '', 'TOTAL BERSIH', totalNominal, ''],
     })
     toast.success('Laporan keuangan berhasil diunduh (Excel)!')
   }
@@ -1263,10 +1334,98 @@ function AdminDashboardContent() {
     toast.success(`${label} berhasil disalin ke clipboard!`)
   }
 
+  // Available payment methods from loaded transactions
+  const availableFinanceMethods = useMemo(() => {
+    const map = new Map()
+    for (const tx of financialData.transactions || []) {
+      const key = tx.methodKey || String(tx.method || '').toLowerCase()
+      if (key && !map.has(key)) {
+        map.set(key, tx.method || key)
+      }
+    }
+    return [...map.entries()].map(([value, label]) => ({ value, label }))
+  }, [financialData.transactions])
+
+  // Apply quick date preset for financial transactions
+  const applyFinancialDatePreset = useCallback((preset) => {
+    setFinancialDatePreset(preset)
+    const todayStr = jakartaDateInputValue()
+    if (preset === 'all') {
+      setFinancialDateFrom('')
+      setFinancialDateTo('')
+    } else if (preset === 'today') {
+      setFinancialDateFrom(todayStr)
+      setFinancialDateTo(todayStr)
+    } else if (preset === '7d') {
+      setFinancialDateFrom(addDateDays(todayStr, -6))
+      setFinancialDateTo(todayStr)
+    } else if (preset === '30d') {
+      setFinancialDateFrom(addDateDays(todayStr, -29))
+      setFinancialDateTo(todayStr)
+    }
+  }, [])
+
+  // Filtered Financial Transactions
+  const filteredTransactions = useMemo(() => {
+    const q = financialSearch.trim().toLowerCase()
+    return (financialData.transactions || []).filter(tx => {
+      if (financialCategoryFilter !== 'all' && tx.type !== financialCategoryFilter) return false
+      if (financialStatusFilter !== 'all' && tx.status !== financialStatusFilter) return false
+      if (financialMethodFilter !== 'all') {
+        const txMethodKey = tx.methodKey || String(tx.method || '').toLowerCase()
+        if (txMethodKey !== financialMethodFilter) return false
+      }
+      if (financialDateFrom || financialDateTo) {
+        const txDateKey = toJakartaDateKey(tx.date)
+        if (financialDateFrom && (!txDateKey || txDateKey < financialDateFrom)) return false
+        if (financialDateTo && (!txDateKey || txDateKey > financialDateTo)) return false
+      }
+      if (q) {
+        const matches = [
+          tx.code,
+          tx.description,
+          tx.typeLabel,
+          tx.method,
+          tx.statusLabel,
+          tx.customerName,
+          tx.customerEmail,
+        ].some(v => v?.toLowerCase().includes(q))
+        if (!matches) return false
+      }
+      return true
+    })
+  }, [
+    financialData.transactions,
+    financialCategoryFilter,
+    financialStatusFilter,
+    financialMethodFilter,
+    financialDateFrom,
+    financialDateTo,
+    financialSearch,
+  ])
+
+  const filteredFinanceSummary = useMemo(() => {
+    let ticketRevenue = 0
+    let foodRevenue = 0
+    let refundDeductions = 0
+    for (const tx of filteredTransactions) {
+      const amt = Number(tx.amount || 0)
+      if (tx.type === 'ticket' && tx.status === 'paid') ticketRevenue += amt
+      else if (tx.type === 'food') foodRevenue += amt
+      else if (tx.type === 'refund') refundDeductions += amt
+    }
+    return {
+      ticketRevenue,
+      foodRevenue,
+      refundDeductions,
+      netRevenue: Math.max(0, ticketRevenue + foodRevenue - refundDeductions),
+    }
+  }, [filteredTransactions])
+
   // Filtered Bookings
   const filteredBookings = useMemo(() => {
+    const q = bookingSearch.trim().toLowerCase()
     return bookings.filter(b => {
-      const q = bookingSearch.trim().toLowerCase()
       const matchesSearch = !q || [
         b.booking_code,
         b.schedules?.trains?.name,
@@ -1275,27 +1434,126 @@ function AdminDashboardContent() {
         b.profiles?.email,
       ].some(v => v?.toLowerCase().includes(q))
       const matchesStatus = bookingStatusFilter === 'all' || b.status === bookingStatusFilter
-      return matchesSearch && matchesStatus
+      let matchesDate = true
+      if (bookingDateFrom || bookingDateTo) {
+        const depKey = toJakartaDateKey(b.schedules?.departure_time || b.created_at)
+        if (bookingDateFrom && (!depKey || depKey < bookingDateFrom)) matchesDate = false
+        if (bookingDateTo && (!depKey || depKey > bookingDateTo)) matchesDate = false
+      }
+      return matchesSearch && matchesStatus && matchesDate
     })
-  }, [bookings, bookingSearch, bookingStatusFilter])
+  }, [bookings, bookingSearch, bookingStatusFilter, bookingDateFrom, bookingDateTo])
 
   // Filtered Users
   const filteredUsers = useMemo(() => {
+    const q = userSearch.trim().toLowerCase()
     return usersList.filter(u => {
-      const q = userSearch.trim().toLowerCase()
-      return !q || [u.full_name, u.email, u.role, u.phone_number].some(v => v?.toLowerCase().includes(q))
+      const matchesSearch = !q || [u.full_name, u.email, u.role, u.phone_number].some(v => v?.toLowerCase().includes(q))
+      if (!matchesSearch) return false
+      if (userRoleFilter === 'all') return true
+      if (userRoleFilter === 'admin') return u.role === 'admin'
+      if (userRoleFilter === 'gate') return u.staff_type === 'gate'
+      if (userRoleFilter === 'conductor') return u.role === 'conductor' && u.staff_type !== 'gate'
+      if (userRoleFilter === 'passenger') return u.role !== 'admin' && u.role !== 'conductor' && !u.staff_type
+      return true
     })
-  }, [usersList, userSearch])
+  }, [usersList, userSearch, userRoleFilter])
 
   // Filtered Stations
   const filteredStations = useMemo(() => {
+    const q = stationSearch.trim().toLowerCase()
     return stations.filter(st => {
-      const q = stationSearch.trim().toLowerCase()
       const matchesSearch = !q || [st.code, st.name, st.city, st.province].some(v => v?.toLowerCase().includes(q))
       const matchesProv = stationProvinceFilter === 'all' || st.province === stationProvinceFilter
       return matchesSearch && matchesProv
     })
   }, [stations, stationSearch, stationProvinceFilter])
+
+  // Filtered Trains & Available Classes
+  const availableTrainClasses = useMemo(() => {
+    return Array.from(new Set(trains.map(t => t.service_class).filter(Boolean))).sort()
+  }, [trains])
+
+  const filteredTrains = useMemo(() => {
+    const q = trainSearch.trim().toLowerCase()
+    return trains.filter(tr => {
+      if (trainClassFilter !== 'all' && tr.service_class !== trainClassFilter) return false
+      if (!q) return true
+      return [tr.name, tr.train_number, tr.service_class, tr.operator, tr.description].some(v => v?.toLowerCase().includes(q))
+    })
+  }, [trains, trainSearch, trainClassFilter])
+
+  // Filtered Routes
+  const filteredRoutes = useMemo(() => {
+    const q = routeSearch.trim().toLowerCase()
+    if (!q) return routes
+    return routes.filter(r => [r.name, String(r.distance_km || '')].some(v => v?.toLowerCase().includes(q)))
+  }, [routes, routeSearch])
+
+  // Filtered Staff Catalog, Assignments, and Registered Staff Accounts
+  const filteredStaffCatalog = useMemo(() => {
+    const q = staffSearchQuery.trim().toLowerCase()
+    return PRE_BUNDLED_STAFF.filter(staff => {
+      if (staffTabFilter !== 'all' && staff.staffType !== staffTabFilter) return false
+      if (!q) return true
+      return [
+        staff.fullName,
+        staff.email,
+        staff.trainName,
+        staff.trainNumber,
+        staff.stationName,
+        staff.stationCode,
+        staff.routeNote,
+      ].some(val => val?.toLowerCase().includes(q))
+    })
+  }, [staffTabFilter, staffSearchQuery])
+
+  const filteredAssignments = useMemo(() => {
+    const q = assignmentSearch.trim().toLowerCase()
+    if (!q) return assignments
+    return assignments.filter(a => [
+      a.profiles?.full_name,
+      a.profiles?.email,
+      a.schedules?.trains?.name,
+      a.schedules?.routes?.name,
+    ].some(v => v?.toLowerCase().includes(q)))
+  }, [assignments, assignmentSearch])
+
+  const filteredStaffAccounts = useMemo(() => {
+    const q = staffAccountSearch.trim().toLowerCase()
+    return staffUsers.filter(stf => {
+      if (staffAccountTypeFilter === 'gate' && stf.staff_type !== 'gate') return false
+      if (staffAccountTypeFilter === 'conductor' && stf.staff_type === 'gate') return false
+      if (!q) return true
+      return [stf.full_name, stf.email, stf.staff_type].some(v => v?.toLowerCase().includes(q))
+    })
+  }, [staffUsers, staffAccountSearch, staffAccountTypeFilter])
+
+  const filteredManifest = useMemo(() => {
+    const list = manifestData?.manifest || []
+    const q = manifestSearch.trim().toLowerCase()
+    if (!q) return list
+    return list.filter(p => [
+      p.passengerName,
+      p.idCardNumber,
+      p.seatNumber,
+      p.bookingCode,
+      p.bookerName,
+      p.bookerEmail,
+    ].some(v => v?.toLowerCase().includes(q)))
+  }, [manifestData, manifestSearch])
+
+  // Client-side Pagination Hooks for every Admin table/grid
+  const journeysPagination = usePagination(filteredJourneys, 15)
+  const financePagination = usePagination(filteredTransactions, 15)
+  const bookingsPagination = usePagination(filteredBookings, 15)
+  const usersPagination = usePagination(filteredUsers, 15)
+  const stationsPagination = usePagination(filteredStations, 15)
+  const trainsPagination = usePagination(filteredTrains, 9)
+  const routesPagination = usePagination(filteredRoutes, 12)
+  const staffCatalogPagination = usePagination(filteredStaffCatalog, 9)
+  const assignmentsPagination = usePagination(filteredAssignments, 10)
+  const staffAccountsPagination = usePagination(filteredStaffAccounts, 12)
 
   // Live Realtime notifications for Admin across all roles
   useEffect(() => {
@@ -1653,510 +1911,516 @@ function AdminDashboardContent() {
         {/* ══════════════════════════════════════════════════════════════════════════
             TAB 2: PERJALANAN KERETA (JOURNEYS / SCHEDULES)
         ══════════════════════════════════════════════════════════════════════════ */}
-        {activeTab === 'journeys' && (
-          <section className="rh-card" style={{ padding: '1.5rem' }}>
-            {/* Header */}
-            <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', marginBottom: '1rem' }}>
-              <h2 className="rh-h4" style={{ margin: 0 }}>
-                Jadwal &amp; Manifest ({filteredJourneys.length})
-              </h2>
+        {activeTab === 'journeys' && (() => {
+          const todayStr = jakartaDateInputValue()
+          const currentRangePreset =
+            journeyDateFrom === todayStr && journeyDateTo === todayStr ? 'today'
+              : journeyDateFrom === todayStr && journeyDateTo === addDateDays(todayStr, 6) ? '7d'
+                : journeyDateFrom === '2026-12-01' && journeyDateTo === '2026-12-31' ? 'dec2026'
+                  : journeyDateFrom === '2026-12-25' && journeyDateTo === '2026-12-25' ? 'christmas'
+                    : journeyDateFrom === '2026-01-01' && journeyDateTo === '2026-12-31' ? 'full2026'
+                      : 'custom'
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
-                <button
-                  type="button"
-                  className="rh-btn rh-btn-sm rh-btn-secondary"
-                  onClick={handleExportJourneysCSV}
-                >
-                  <Download size={14} /> Unduh Jadwal (Excel)
-                </button>
-                <button
-                  type="button"
-                  className="rh-btn rh-btn-sm rh-btn-ghost"
-                  onClick={() => loadJourneysInternal(journeyDateFrom, journeyDateTo)}
-                  title="Segarkan data jadwal"
-                >
-                  <RefreshCw size={14} /> Muat Ulang
-                </button>
-              </div>
-            </div>
+          const journeyFilterCount =
+            (journeyStatusFilter !== 'all' ? 1 : 0)
+            + (journeySearch.trim() ? 1 : 0)
+            + (onlyRealAccountsFilter ? 1 : 0)
+            + (journeyDateFrom !== todayDefaultStr || journeyDateTo !== '2026-12-25' ? 1 : 0)
 
-            {/* Filter Operational Status Tabs */}
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem', marginBottom: '1.25rem', borderBottom: '1px solid var(--rh-border)', paddingBottom: '0.75rem' }}>
-              <button
-                type="button"
-                onClick={() => setJourneyStatusFilter('all')}
-                className={`rh-btn rh-btn-sm ${journeyStatusFilter === 'all' ? 'rh-btn-primary' : 'rh-btn-ghost'}`}
-              >
-                Semua Perjalanan ({journeySchedules.length})
-              </button>
+          const sedangCount = journeySchedules.filter(s => s.tripCategory === 'sedang_jalan').length
+          const belumCount = journeySchedules.filter(s => s.tripCategory === 'belum_jalan').length
+          const sudahCount = journeySchedules.filter(s => s.tripCategory === 'sudah_jalan').length
 
-              <button
-                type="button"
-                onClick={() => setJourneyStatusFilter('sedang_jalan')}
-                className={`rh-btn rh-btn-sm ${journeyStatusFilter === 'sedang_jalan' ? 'rh-btn-primary' : 'rh-btn-ghost'}`}
-                style={journeyStatusFilter === 'sedang_jalan' ? { background: '#10b981', borderColor: '#10b981' } : {}}
-              >
-                <Activity size={14} style={{ marginRight: 4 }} />
-                Sedang Jalan ({journeySchedules.filter(s => s.tripCategory === 'sedang_jalan').length})
-              </button>
+          return (
+            <section className="rh-card" style={{ padding: '1.35rem' }}>
+              {/* Clean Header */}
+              <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', marginBottom: '1rem' }}>
+                <div>
+                  <h2 className="rh-h4" style={{ margin: 0 }}>
+                    Jadwal &amp; Manifest ({filteredJourneys.length})
+                  </h2>
+                  <small style={{ color: '#64748b' }}>
+                    Periode {journeyDateFrom} s/d {journeyDateTo} · Baris hijau menandakan sudah ada penumpang
+                  </small>
+                </div>
 
-              <button
-                type="button"
-                onClick={() => setJourneyStatusFilter('belum_jalan')}
-                className={`rh-btn rh-btn-sm ${journeyStatusFilter === 'belum_jalan' ? 'rh-btn-primary' : 'rh-btn-ghost'}`}
-              >
-                <Clock3 size={14} style={{ marginRight: 4 }} />
-                Belum Jalan ({journeySchedules.filter(s => s.tripCategory === 'belum_jalan').length})
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setJourneyStatusFilter('sudah_jalan')}
-                className={`rh-btn rh-btn-sm ${journeyStatusFilter === 'sudah_jalan' ? 'rh-btn-primary' : 'rh-btn-ghost'}`}
-              >
-                <CheckCircle2 size={14} style={{ marginRight: 4 }} />
-                Sudah Jalan ({journeySchedules.filter(s => s.tripCategory === 'sudah_jalan').length})
-              </button>
-
-              <label style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.82rem', cursor: 'pointer', background: onlyRealAccountsFilter ? '#ecfdf5' : '#f8fafc', padding: '0.35rem 0.75rem', borderRadius: 8, border: '1px solid ' + (onlyRealAccountsFilter ? '#6ee7b7' : 'var(--rh-border)') }}>
-                <input
-                  type="checkbox"
-                  checked={onlyRealAccountsFilter}
-                  onChange={e => setOnlyRealAccountsFilter(e.target.checked)}
-                />
-                <span style={{ fontWeight: 600, color: onlyRealAccountsFilter ? '#065f46' : 'var(--rh-text-2)' }}>
-                  Hanya yang Ada Penumpang
-                </span>
-              </label>
-            </div>
-
-            {/* Date Filters & Presets */}
-            <div style={{ background: 'var(--rh-surface)', border: '1px solid var(--rh-border)', borderRadius: 10, padding: '0.85rem 1rem', marginBottom: '1.25rem' }}>
-              {(() => {
-                const todayStr = jakartaDateInputValue()
-                const isTodayActive = journeyDateFrom === todayStr && journeyDateTo === todayStr
-                const isWeekActive = journeyDateFrom === todayStr && journeyDateTo === addDateDays(todayStr, 6)
-                const isDecActive = journeyDateFrom === '2026-12-01' && journeyDateTo === '2026-12-31'
-                const isChristmasActive = journeyDateFrom === '2026-12-25' && journeyDateTo === '2026-12-25'
-                const isFull2026Active = journeyDateFrom === '2026-01-01' && journeyDateTo === '2026-12-31'
-
-                return (
-                  <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem' }}>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.5rem' }}>
-                      <span style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--rh-text-2)' }}>Pintasan Rentang:</span>
-                      <button
-                        type="button"
-                        className={`rh-btn rh-btn-xs ${isTodayActive ? 'rh-btn-primary' : 'rh-btn-ghost'}`}
-                        onClick={() => applyJourneyDateRange(todayStr, todayStr)}
-                      >
-                        Hari Ini
-                      </button>
-                      <button
-                        type="button"
-                        className={`rh-btn rh-btn-xs ${isWeekActive ? 'rh-btn-primary' : 'rh-btn-ghost'}`}
-                        onClick={() => applyJourneyDateRange(todayStr, addDateDays(todayStr, 6))}
-                      >
-                        7 Hari Ini
-                      </button>
-                      <button
-                        type="button"
-                        className={`rh-btn rh-btn-xs ${isDecActive ? 'rh-btn-primary' : 'rh-btn-ghost'}`}
-                        onClick={() => applyJourneyDateRange('2026-12-01', '2026-12-31')}
-                      >
-                        Desember 2026
-                      </button>
-                      <button
-                        type="button"
-                        className="rh-btn rh-btn-xs"
-                        style={{
-                          background: isChristmasActive ? '#b91c1c' : 'rgba(185, 28, 28, 0.1)',
-                          borderColor: '#b91c1c',
-                          color: isChristmasActive ? '#ffffff' : '#b91c1c',
-                          fontWeight: isChristmasActive ? 800 : 600,
-                          boxShadow: isChristmasActive ? '0 0 0 2px rgba(239, 68, 68, 0.35)' : 'none',
-                        }}
-                        onClick={() => applyJourneyDateRange('2026-12-25', '2026-12-25')}
-                      >
-                        🎄 25 Des 2026 (Natal &amp; Libur)
-                      </button>
-                      <button
-                        type="button"
-                        className={`rh-btn rh-btn-xs ${isFull2026Active ? 'rh-btn-primary' : 'rh-btn-secondary'}`}
-                        onClick={() => applyJourneyDateRange('2026-01-01', '2026-12-31')}
-                      >
-                        Sepanjang 2026 (Full)
-                      </button>
-                    </div>
-
-                    {/* Date Inputs */}
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-                      <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: '0.8rem' }}>
-                        <span style={{ color: 'var(--rh-text-2)' }}>Dari:</span>
-                        <input
-                          type="date"
-                          className="rh-input"
-                          style={{ padding: '0.3rem 0.5rem', fontSize: '0.82rem', height: 32 }}
-                          value={journeyDateFrom}
-                          onChange={e => {
-                            const val = e.target.value
-                            setJourneyDateFrom(val)
-                            if (val && journeyDateTo) {
-                              loadJourneysInternal(val, journeyDateTo)
-                            }
-                          }}
-                        />
-                      </label>
-                      <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: '0.8rem' }}>
-                        <span style={{ color: 'var(--rh-text-2)' }}>Sampai:</span>
-                        <input
-                          type="date"
-                          className="rh-input"
-                          style={{ padding: '0.3rem 0.5rem', fontSize: '0.82rem', height: 32 }}
-                          value={journeyDateTo}
-                          onChange={e => {
-                            const val = e.target.value
-                            setJourneyDateTo(val)
-                            if (journeyDateFrom && val) {
-                              loadJourneysInternal(journeyDateFrom, val)
-                            }
-                          }}
-                        />
-                      </label>
-                    </div>
-                  </div>
-                )
-              })()}
-
-              {/* Search Bar */}
-              <div style={{ marginTop: '0.75rem' }}>
-                <div style={{ position: 'relative' }}>
-                  <Search size={15} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--rh-text-3)' }} />
-                  <input
-                    type="text"
-                    className="rh-input"
-                    placeholder="Cari nama kereta (e.g. Argo Bromo), nomor KA (e.g. KA 1), atau kota relasi..."
-                    value={journeySearch}
-                    onChange={e => setJourneySearch(e.target.value)}
-                    style={{ paddingLeft: '2rem', height: 36, fontSize: '0.85rem' }}
-                  />
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="rh-btn rh-btn-sm rh-btn-secondary"
+                    onClick={handleExportJourneysCSV}
+                  >
+                    <Download size={14} /> Excel
+                  </button>
+                  <button
+                    type="button"
+                    className="rh-btn rh-btn-sm rh-btn-ghost"
+                    onClick={() => loadJourneysInternal(journeyDateFrom, journeyDateTo)}
+                    title="Segarkan data jadwal"
+                  >
+                    <RefreshCw size={14} className={journeysLoading ? 'rh-spin' : ''} /> Muat Ulang
+                  </button>
                 </div>
               </div>
-            </div>
 
-            {/* Legend / Indikator Penumpang */}
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, padding: '0.65rem 1rem', background: '#f8fafc', borderRadius: 8, border: '1px solid #e2e8f0', marginBottom: '1rem', fontSize: '0.8rem' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
-                <span style={{ fontWeight: 700, color: 'var(--rh-text)' }}>Indikator Visual:</span>
-                <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                  <span style={{ width: 12, height: 12, borderRadius: 3, background: '#10b981', display: 'inline-block' }} />
-                  <strong style={{ color: '#065f46' }}>Hijau:</strong> Ada Penumpang Terdaftar
-                </span>
-                <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                  <span style={{ width: 12, height: 12, borderRadius: 3, background: '#cbd5e1', display: 'inline-block' }} />
-                  <span style={{ color: 'var(--rh-text-2)' }}>Netral: Belum Ada Penumpang</span>
-                </span>
-              </div>
-              <span style={{ color: 'var(--rh-text-3)', fontSize: '0.75rem' }}>Klik Daftar Penumpang untuk melihat rincian kursi</span>
-            </div>
+              {/* Single Clean Filter Bar + Collapsible Custom Date Range */}
+              <AdminFilterBar
+                searchValue={journeySearch}
+                onSearchChange={(val) => { setJourneySearch(val); journeysPagination.setPage(1) }}
+                searchPlaceholder="Cari kereta, nomor KA, atau rute..."
+                searchLabel="Cari jadwal perjalanan"
+                activeFilterCount={journeyFilterCount}
+                onReset={() => {
+                  setJourneyStatusFilter('all')
+                  setJourneySearch('')
+                  setOnlyRealAccountsFilter(false)
+                  applyJourneyDateRange(todayDefaultStr, '2026-12-25')
+                  journeysPagination.setPage(1)
+                }}
+                resultText={`${filteredJourneys.length} jadwal`}
+                advancedLabel={`Rentang Tanggal (${journeyDateFrom} – ${journeyDateTo})`}
+                advancedActiveCount={currentRangePreset === 'custom' ? 1 : 0}
+                advancedFilters={
+                  <>
+                    <select
+                      className="rh-admin-compact-select"
+                      aria-label="Pintasan rentang tanggal jadwal"
+                      value={currentRangePreset}
+                      onChange={(e) => {
+                        const preset = e.target.value
+                        if (preset === 'today') applyJourneyDateRange(todayStr, todayStr)
+                        else if (preset === '7d') applyJourneyDateRange(todayStr, addDateDays(todayStr, 6))
+                        else if (preset === 'dec2026') applyJourneyDateRange('2026-12-01', '2026-12-31')
+                        else if (preset === 'christmas') applyJourneyDateRange('2026-12-25', '2026-12-25')
+                        else if (preset === 'full2026') applyJourneyDateRange('2026-01-01', '2026-12-31')
+                        journeysPagination.setPage(1)
+                      }}
+                    >
+                      <option value="today">Hari Ini</option>
+                      <option value="7d">7 Hari Ini</option>
+                      <option value="dec2026">Desember 2026</option>
+                      <option value="christmas">25 Des 2026 (Natal)</option>
+                      <option value="full2026">Sepanjang 2026</option>
+                      {currentRangePreset === 'custom' && <option value="custom">Rentang Kustom</option>}
+                    </select>
 
-            {/* Journeys List Table */}
-            <div style={{ overflowX: 'auto' }}>
-              <table style={{ width: '100%', minWidth: 850, borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.88rem' }}>
-                <thead>
-                  <tr style={{ borderBottom: '2px solid var(--rh-border)', color: 'var(--rh-text-2)', fontSize: '0.8rem', textTransform: 'uppercase' }}>
-                    <th style={{ padding: '0.75rem 0.5rem' }}>Kereta Api &amp; Nomor</th>
-                    <th style={{ padding: '0.75rem 0.5rem' }}>Rute &amp; Koridor</th>
-                    <th style={{ padding: '0.75rem 0.5rem' }}>Waktu Keberangkatan</th>
-                    <th style={{ padding: '0.75rem 0.5rem' }}>Waktu Tiba</th>
-                    <th style={{ padding: '0.75rem 0.5rem' }}>Status Operasional</th>
-                    <th style={{ padding: '0.75rem 0.5rem' }}>Petugas KA</th>
-                    <th style={{ padding: '0.75rem 0.5rem' }}>Okupansi</th>
-                    <th style={{ padding: '0.75rem 0.5rem', textAlign: 'right' }}>Aksi</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {journeysLoading ? (
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.78rem', color: '#475569' }}>
+                      <span>Dari</span>
+                      <input
+                        type="date"
+                        className="rh-admin-compact-date"
+                        value={journeyDateFrom}
+                        onChange={e => {
+                          const val = e.target.value
+                          setJourneyDateFrom(val)
+                          journeysPagination.setPage(1)
+                          if (val && journeyDateTo) {
+                            loadJourneysInternal(val, journeyDateTo)
+                          }
+                        }}
+                      />
+                    </label>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.78rem', color: '#475569' }}>
+                      <span>Sampai</span>
+                      <input
+                        type="date"
+                        className="rh-admin-compact-date"
+                        value={journeyDateTo}
+                        onChange={e => {
+                          const val = e.target.value
+                          setJourneyDateTo(val)
+                          journeysPagination.setPage(1)
+                          if (journeyDateFrom && val) {
+                            loadJourneysInternal(journeyDateFrom, val)
+                          }
+                        }}
+                      />
+                    </label>
+                  </>
+                }
+              >
+                <AdminSegmentedFilter
+                  label="Filter status operasional perjalanan"
+                  compact
+                  value={journeyStatusFilter}
+                  onChange={(val) => { setJourneyStatusFilter(val); journeysPagination.setPage(1) }}
+                  options={[
+                    { value: 'all', label: 'Semua', count: journeySchedules.length },
+                    { value: 'sedang_jalan', label: 'Berjalan', count: sedangCount },
+                    { value: 'belum_jalan', label: 'Belum', count: belumCount },
+                    { value: 'sudah_jalan', label: 'Selesai', count: sudahCount },
+                  ]}
+                />
+
+                <button
+                  type="button"
+                  className="rh-admin-toggle-chip"
+                  aria-pressed={onlyRealAccountsFilter}
+                  onClick={() => { setOnlyRealAccountsFilter(prev => !prev); journeysPagination.setPage(1) }}
+                >
+                  <Users size={13} aria-hidden="true" />
+                  <span>Ada Penumpang</span>
+                </button>
+              </AdminFilterBar>
+
+              {/* Journeys List Table */}
+              <AdminTableRegion label="Tabel jadwal perjalanan kereta api">
+                <table className="rh-admin-table" style={{ minWidth: 960 }}>
+                  <thead>
                     <tr>
-                      <td colSpan={8} style={{ padding: '2.5rem', textAlign: 'center', color: 'var(--rh-text-2)' }}>
-                        <RefreshCw size={22} className="rh-spin" style={{ margin: '0 auto 0.5rem', display: 'block' }} />
-                        <p style={{ margin: 0, fontSize: '0.88rem' }}>Memuat jadwal perjalanan kereta api...</p>
-                      </td>
+                      <th>Kereta Api</th>
+                      <th>Rute</th>
+                      <th>Berangkat</th>
+                      <th>Tiba</th>
+                      <th>Status</th>
+                      <th>Petugas KA</th>
+                      <th>Penumpang</th>
+                      <th style={{ textAlign: 'right' }}>Aksi</th>
                     </tr>
-                  ) : filteredJourneys.length === 0 ? (
-                    <tr>
-                      <td colSpan={8} style={{ padding: '2.5rem', textAlign: 'center', color: 'var(--rh-text-3)' }}>
-                        Tidak ada jadwal perjalanan kereta api yang cocok dengan filter.
-                      </td>
-                    </tr>
-                  ) : (
-                    filteredJourneys.map(sch => {
-                      const hasPassengers = (sch.paxCount || 0) > 0
+                  </thead>
+                  <tbody>
+                    {journeysLoading ? (
+                      <tr>
+                        <td colSpan={8} style={{ padding: '2.25rem', textAlign: 'center', color: '#64748b' }}>
+                          <RefreshCw size={20} className="rh-spin" style={{ margin: '0 auto 0.45rem', display: 'block' }} />
+                          Memuat jadwal perjalanan kereta api...
+                        </td>
+                      </tr>
+                    ) : journeysPagination.pageItems.length === 0 ? (
+                      <tr>
+                        <td colSpan={8} style={{ padding: '2.25rem', textAlign: 'center', color: '#64748b' }}>
+                          Tidak ada jadwal perjalanan kereta api yang cocok dengan filter.
+                        </td>
+                      </tr>
+                    ) : (
+                      journeysPagination.pageItems.map(sch => {
+                        const hasPassengers = (sch.paxCount || 0) > 0
 
-                      return (
-                        <tr
-                          key={sch.id}
-                          className={hasPassengers ? 'rh-journey-real-highlight' : ''}
-                          style={{
-                            borderBottom: '1px solid var(--rh-border)',
-                            transition: 'background 0.15s ease',
-                          }}
-                        >
-                          <td style={{ padding: '0.85rem 0.5rem' }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        return (
+                          <tr
+                            key={sch.id}
+                            className={hasPassengers ? 'rh-journey-real-highlight' : ''}
+                          >
+                            <td>
                               <strong style={{ color: 'var(--rh-primary)' }}>{sch.trains?.name}</strong>
-                            </div>
-                            <small style={{ display: 'block', color: 'var(--rh-text-2)', fontSize: '0.75rem' }}>
-                              {sch.trains?.train_number} · {sch.trains?.service_class || 'Eksekutif'}
-                            </small>
-                          </td>
+                              <small style={{ display: 'block', color: '#64748b', fontSize: '0.74rem' }}>
+                                {sch.trains?.train_number} · {sch.trains?.service_class || 'Eksekutif'}
+                              </small>
+                            </td>
 
-                          <td style={{ padding: '0.85rem 0.5rem' }}>
-                            <span style={{ fontWeight: 600 }}>{sch.routes?.name}</span>
-                            <small style={{ display: 'block', color: 'var(--rh-text-3)', fontSize: '0.74rem' }}>
-                              {sch.routes?.distance_km ? `${sch.routes.distance_km} KM` : 'Jawa Lintas Utama'}
-                            </small>
-                          </td>
+                            <td>
+                              <span style={{ fontWeight: 600 }}>{sch.routes?.name}</span>
+                              <small style={{ display: 'block', color: '#94a3b8', fontSize: '0.73rem' }}>
+                                {sch.routes?.distance_km ? `${sch.routes.distance_km} KM` : 'Lintas Jawa'}
+                              </small>
+                            </td>
 
-                          <td style={{ padding: '0.85rem 0.5rem', whiteSpace: 'nowrap' }}>
-                            <strong>{formatTime(sch.departure_time)} WIB</strong>
-                            <small style={{ display: 'block', color: 'var(--rh-text-2)', fontSize: '0.75rem' }}>
-                              {formatDate(sch.departure_time)}
-                            </small>
-                          </td>
+                            <td style={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
+                              <strong>{formatTime(sch.departure_time)} WIB</strong>
+                              <small style={{ display: 'block', color: '#64748b', fontSize: '0.74rem' }}>
+                                {formatDate(sch.departure_time)}
+                              </small>
+                            </td>
 
-                          <td style={{ padding: '0.85rem 0.5rem', whiteSpace: 'nowrap' }}>
-                            <span>{formatTime(sch.arrival_time)} WIB</span>
-                            <small style={{ display: 'block', color: 'var(--rh-text-3)', fontSize: '0.75rem' }}>
-                              {formatDate(sch.arrival_time)}
-                            </small>
-                          </td>
+                            <td style={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
+                              <span>{formatTime(sch.arrival_time)} WIB</span>
+                              <small style={{ display: 'block', color: '#94a3b8', fontSize: '0.74rem' }}>
+                                {formatDate(sch.arrival_time)}
+                              </small>
+                            </td>
 
-                          <td style={{ padding: '0.85rem 0.5rem' }}>
-                            <StatusBadge status={sch.status} />
-                            {sch.tripCategory === 'sedang_jalan' && (
-                              <span style={{ display: 'flex', alignItems: 'center', gap: 4, marginTop: 4, fontSize: '0.72rem', color: '#059669', fontWeight: 700 }}>
-                                <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#10b981', animation: 'pulse 1.5s infinite' }} />
-                                Sedang Berjalan
-                              </span>
-                            )}
-                          </td>
+                            <td>
+                              <StatusBadge status={sch.status} />
+                              {sch.tripCategory === 'sedang_jalan' && (
+                                <span style={{ display: 'flex', alignItems: 'center', gap: 4, marginTop: 4, fontSize: '0.7rem', color: '#059669', fontWeight: 700 }}>
+                                  <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#10b981' }} />
+                                  Aktif
+                                </span>
+                              )}
+                            </td>
 
-                          <td style={{ padding: '0.85rem 0.5rem' }}>
-                            {sch.assignedStaff?.length > 0 ? (
-                              <div>
-                                {sch.assignedStaff.map(st => {
-                                  return (
-                                    <div key={st.id} style={{ fontSize: '0.8rem' }}>
-                                      <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
-                                        <span style={{ fontWeight: 600 }}>{st.profiles?.full_name || 'Petugas'}</span>
-                                      </div>
-                                      <div style={{ fontSize: '0.73rem', color: 'var(--rh-text-2)', display: 'flex', alignItems: 'center', gap: 4, marginTop: 2, flexWrap: 'wrap' }}>
-                                        <code>{st.profiles?.email}</code>
-                                        <span style={{ color: '#059669', fontWeight: 700 }}>({DEFAULT_STAFF_PASSWORD})</span>
-                                      </div>
+                            <td>
+                              {sch.assignedStaff?.length > 0 ? (
+                                <div>
+                                  {sch.assignedStaff.map(st => (
+                                    <div key={st.id} style={{ fontSize: '0.79rem' }}>
+                                      <span style={{ fontWeight: 600, display: 'block' }}>{st.profiles?.full_name || 'Petugas'}</span>
+                                      <code style={{ fontSize: '0.72rem', color: '#64748b' }}>{st.profiles?.email}</code>
                                     </div>
-                                  )
-                                })}
+                                  ))}
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="rh-btn rh-btn-ghost rh-btn-xs"
+                                  style={{ color: '#b45309', padding: '0.18rem 0.5rem', fontSize: '0.74rem', border: '1px dashed #f59e0b' }}
+                                  title="Tugaskan petugas ke jadwal perjalanan ini"
+                                  onClick={() => {
+                                    setSelectedScheduleId(sch.id)
+                                    setStaffSubTab('assignments')
+                                    setAssignmentFormOpen(true)
+                                    setActiveTab('staff')
+                                  }}
+                                >
+                                  + Tugaskan
+                                </button>
+                              )}
+                            </td>
+
+                            <td style={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
+                              <span style={{ fontWeight: 700, color: sch.paxCount > 0 ? '#059669' : '#94a3b8' }}>
+                                {sch.paxCount} pnp
+                              </span>
+                            </td>
+
+                            <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                              <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'flex-end', gap: '0.4rem', flexWrap: 'nowrap' }}>
+                                <button
+                                  type="button"
+                                  className="rh-btn rh-btn-primary rh-btn-xs"
+                                  onClick={() => { setManifestSearch(''); openManifestModal(sch) }}
+                                  title="Lihat daftar penumpang, gerbong, dan kursi"
+                                >
+                                  <Eye size={13} /> Manifest
+                                </button>
+
+                                <select
+                                  className="rh-admin-compact-select"
+                                  aria-label={`Ubah status ${sch.trains?.name || 'perjalanan'}`}
+                                  style={{ width: 'auto', minWidth: 118, flexShrink: 0, height: 30, fontSize: '0.75rem', padding: '0.15rem 1.9rem 0.15rem 0.55rem' }}
+                                  value={sch.status}
+                                  onChange={e => handleUpdateJourneyStatus(sch.id, e.target.value)}
+                                >
+                                  <option value="scheduled">Terjadwal</option>
+                                  <option value="boarding">Boarding</option>
+                                  <option value="departed">Berangkat</option>
+                                  <option value="arrived">Tiba</option>
+                                  <option value="delayed">Terlambat</option>
+                                  <option value="cancelled">Dibatalkan</option>
+                                </select>
                               </div>
-                            ) : (
-                              <button
-                                type="button"
-                                className="rh-btn rh-btn-ghost rh-btn-xs"
-                                style={{ color: '#d97706', padding: '0.15rem 0.45rem', fontSize: '0.75rem', border: '1px dashed #f59e0b' }}
-                                title="Tugaskan petugas ke jadwal perjalanan ini"
-                                onClick={() => {
-                                  setSelectedScheduleId(sch.id)
-                                  setActiveTab('staff')
-                                }}
-                              >
-                                + Tugaskan
-                              </button>
-                            )}
-                          </td>
+                            </td>
+                          </tr>
+                        )
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </AdminTableRegion>
 
-                          <td style={{ padding: '0.85rem 0.5rem', whiteSpace: 'nowrap' }}>
-                            <span style={{ fontWeight: 700, color: sch.paxCount > 0 ? 'var(--rh-primary)' : 'var(--rh-text-3)' }}>
-                              {sch.paxCount} Penumpang
-                            </span>
-                          </td>
-
-                          <td style={{ padding: '0.85rem 0.5rem', textAlign: 'right' }}>
-                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '0.35rem' }}>
-                              <button
-                                type="button"
-                                className="rh-btn rh-btn-primary rh-btn-xs"
-                                onClick={() => openManifestModal(sch)}
-                                title="Lihat daftar nama penumpang, gerbong, kursi, dan status akun"
-                              >
-                                <Eye size={13} style={{ marginRight: 3 }} /> Manifest
-                              </button>
-
-                              <select
-                                className="rh-input"
-                                style={{ height: 28, fontSize: '0.75rem', padding: '0.1rem 0.4rem' }}
-                                value={sch.status}
-                                onChange={e => handleUpdateJourneyStatus(sch.id, e.target.value)}
-                              >
-                                <option value="scheduled">Terjadwal</option>
-                                <option value="boarding">Boarding</option>
-                                <option value="departed">Berangkat</option>
-                                <option value="arrived">Tiba</option>
-                                <option value="delayed">Terlambat</option>
-                                <option value="cancelled">Dibatalkan</option>
-                              </select>
-                            </div>
-                          </td>
-                        </tr>
-                      )
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </section>
-        )}
+              <AdminPagination
+                currentPage={journeysPagination.currentPage}
+                totalPages={journeysPagination.totalPages}
+                totalItems={journeysPagination.totalItems}
+                pageSize={journeysPagination.pageSize}
+                startIndex={journeysPagination.startIndex}
+                endIndex={journeysPagination.endIndex}
+                onPageChange={journeysPagination.setPage}
+                onPageSizeChange={journeysPagination.setPageSize}
+                itemLabel="jadwal"
+              />
+            </section>
+          )
+        })()}
 
         {/* ══════════════════════════════════════════════════════════════════════════
             TAB 3: MANAJEMEN ARMADA & SPESIFIKASI (TRAINS)
         ══════════════════════════════════════════════════════════════════════════ */}
-        {activeTab === 'trains' && (
-          <section className="rh-card" style={{ padding: '1.5rem' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem', marginBottom: '1.25rem' }}>
-              <div>
-                <h2 className="rh-h3" style={{ margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <Train size={22} color="var(--rh-primary)" /> Manajemen Armada Kereta Api (Fleet &amp; Rules)
-                </h2>
-                <p style={{ margin: '0.2rem 0 0', color: 'var(--rh-text-2)', fontSize: '0.88rem' }}>
-                  Spesifikasi tipe lokomotif, susunan gerbong, kapasitas, aturan operasional, serta pendaftaran armada baru.
-                </p>
-              </div>
+        {activeTab === 'trains' && (() => {
+          const trainFilterCount = (trainSearch.trim() ? 1 : 0) + (trainClassFilter !== 'all' ? 1 : 0)
+          return (
+            <section className="rh-card" style={{ padding: '1.35rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '1rem' }}>
+                <div>
+                  <h2 className="rh-h4" style={{ margin: 0 }}>Armada Kereta Api ({filteredTrains.length})</h2>
+                  <small style={{ color: '#64748b' }}>Spesifikasi lokomotif, komposisi gerbong, dan regulasi operasional</small>
+                </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <span className="rh-badge rh-badge-primary">{trains.length} Armada Aktif</span>
                 <button
                   type="button"
                   className="rh-btn rh-btn-primary rh-btn-sm"
                   onClick={() => setTrainModalOpen(true)}
                 >
-                  <Plus size={15} style={{ marginRight: 4 }} /> Tambah Armada &amp; Aturan
+                  <Plus size={14} /> Tambah Armada
                 </button>
               </div>
-            </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '1rem' }}>
-              {trains.map(tr => (
-                <article
-                  key={tr.id}
-                  style={{
-                    border: '1px solid var(--rh-border)',
-                    borderRadius: 12,
-                    padding: '1.25rem',
-                    background: 'var(--rh-surface)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    justifyContent: 'space-between',
-                  }}
+              <AdminFilterBar
+                searchValue={trainSearch}
+                onSearchChange={(val) => { setTrainSearch(val); trainsPagination.setPage(1) }}
+                searchPlaceholder="Cari nama kereta, nomor KA, atau tipe lokomotif..."
+                searchLabel="Cari armada kereta"
+                activeFilterCount={trainFilterCount}
+                onReset={() => { setTrainSearch(''); setTrainClassFilter('all'); trainsPagination.setPage(1) }}
+                resultText={`${filteredTrains.length} armada`}
+              >
+                <select
+                  className="rh-admin-compact-select"
+                  aria-label="Filter kelas layanan armada"
+                  value={trainClassFilter}
+                  onChange={(e) => { setTrainClassFilter(e.target.value); trainsPagination.setPage(1) }}
                 >
-                  <div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '0.5rem' }}>
-                      <div>
-                        <strong style={{ fontSize: '1.15rem', color: 'var(--rh-primary)' }}>{tr.name}</strong>
-                        <small style={{ display: 'block', color: 'var(--rh-text-2)' }}>{tr.operator || 'PT Kereta Api Indonesia'}</small>
-                      </div>
-                      <span className="rh-badge rh-badge-secondary" style={{ fontWeight: 700 }}>
-                        {tr.train_number || 'KA Utama'}
-                      </span>
-                    </div>
+                  <option value="all">Semua Kelas</option>
+                  {availableTrainClasses.map(cls => (
+                    <option key={cls} value={cls}>{cls}</option>
+                  ))}
+                </select>
+              </AdminFilterBar>
 
-                    <div style={{ fontSize: '0.82rem', marginBottom: '0.85rem' }}>
-                      <span className="rh-badge rh-badge-primary" style={{ fontSize: '0.75rem' }}>
-                        {tr.service_class || 'Eksekutif & Bisnis'}
-                      </span>
-                    </div>
-
-                    {/* Specs Grid */}
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem', background: '#fff', padding: '0.75rem', borderRadius: 8, border: '1px solid var(--rh-border)', fontSize: '0.78rem', marginBottom: '0.75rem' }}>
+              {trainsPagination.pageItems.length === 0 ? (
+                <div style={{ padding: '2.25rem', textAlign: 'center', color: '#64748b', fontSize: '0.86rem' }}>
+                  Tidak ada armada yang cocok dengan filter.
+                </div>
+              ) : (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(310px, 1fr))', gap: '0.9rem' }}>
+                  {trainsPagination.pageItems.map(tr => (
+                    <article
+                      key={tr.id}
+                      style={{
+                        border: '1px solid #e2e8f0',
+                        borderRadius: 12,
+                        padding: '1.1rem',
+                        background: '#ffffff',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        justifyContent: 'space-between',
+                        gap: '0.7rem',
+                      }}
+                    >
                       <div>
-                        <span style={{ color: 'var(--rh-text-3)', display: 'block' }}>Tipe Lokomotif:</span>
-                        <strong>{tr.description?.includes('Lokomotif:') ? tr.description.split('|')[0].replace('Lokomotif:', '').trim() : 'CC 206 General Electric'}</strong>
-                      </div>
-                      <div>
-                        <span style={{ color: 'var(--rh-text-3)', display: 'block' }}>Kapasitas Rangkaian:</span>
-                        <strong>320 - 400 Penumpang</strong>
-                      </div>
-                      <div style={{ gridColumn: 'span 2', borderTop: '1px solid #f1f5f9', paddingTop: '0.4rem' }}>
-                        <span style={{ color: 'var(--rh-text-3)', display: 'block' }}>Komposisi Gerbong:</span>
-                        <strong>{tr.description?.includes('Formasi:') ? tr.description.split('|')[1].replace('Formasi:', '').trim() : '8 Gerbong Eksekutif (K1) + 1 Restorasi + 1 Power'}</strong>
-                      </div>
-                    </div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.5rem', marginBottom: '0.45rem' }}>
+                          <div>
+                            <strong style={{ fontSize: '1.02rem', color: 'var(--rh-primary)' }}>{tr.name}</strong>
+                            <small style={{ display: 'block', color: '#64748b', fontSize: '0.76rem' }}>{tr.operator || 'PT Kereta Api Indonesia'}</small>
+                          </div>
+                          <span className="rh-badge rh-badge-secondary" style={{ fontWeight: 700 }}>
+                            {tr.train_number || 'KA Utama'}
+                          </span>
+                        </div>
 
-                    {/* Operational Rules */}
-                    <div style={{ background: '#f8fafc', padding: '0.65rem 0.85rem', borderRadius: 8, border: '1px solid #e2e8f0', fontSize: '0.75rem', color: 'var(--rh-text-2)' }}>
-                      <strong style={{ display: 'block', color: 'var(--rh-text)', marginBottom: 2 }}>Aturan &amp; Regulasi Operasional:</strong>
-                      <p style={{ margin: 0, lineHeight: 1.4 }}>
-                        {tr.description?.includes('Aturan:') ? tr.description.split('|')[2].replace('Aturan:', '').trim() : 'Maksimal 120 km/jam lintas utara/selatan. Toleransi bagasi kabin 20 kg. Wajib kondektur dan 2 polsuska.'}
-                      </p>
-                    </div>
-                  </div>
-                </article>
-              ))}
-            </div>
-          </section>
-        )}
+                        <div style={{ marginBottom: '0.7rem' }}>
+                          <span className="rh-badge rh-badge-primary" style={{ fontSize: '0.73rem' }}>
+                            {tr.service_class || 'Eksekutif & Bisnis'}
+                          </span>
+                        </div>
+
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.45rem', background: '#f8fafc', padding: '0.65rem', borderRadius: 8, border: '1px solid #e2e8f0', fontSize: '0.76rem', marginBottom: '0.6rem' }}>
+                          <div>
+                            <span style={{ color: '#64748b', display: 'block' }}>Lokomotif</span>
+                            <strong>{tr.description?.includes('Lokomotif:') ? tr.description.split('|')[0].replace('Lokomotif:', '').trim() : 'CC 206 GE'}</strong>
+                          </div>
+                          <div>
+                            <span style={{ color: '#64748b', display: 'block' }}>Kapasitas</span>
+                            <strong>320–400 Kursi</strong>
+                          </div>
+                          <div style={{ gridColumn: 'span 2', borderTop: '1px solid #e2e8f0', paddingTop: '0.35rem' }}>
+                            <span style={{ color: '#64748b', display: 'block' }}>Formasi Gerbong</span>
+                            <strong>{tr.description?.includes('Formasi:') ? tr.description.split('|')[1].replace('Formasi:', '').trim() : '8 Gerbong Eksekutif (K1) + 1 Restorasi + 1 Power'}</strong>
+                          </div>
+                        </div>
+
+                        <p style={{ margin: 0, fontSize: '0.74rem', color: '#64748b', lineHeight: 1.45 }}>
+                          {tr.description?.includes('Aturan:') ? tr.description.split('|')[2].replace('Aturan:', '').trim() : 'Maksimal 120 km/jam lintas utama. Toleransi bagasi kabin 20 kg.'}
+                        </p>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              )}
+
+              <AdminPagination
+                currentPage={trainsPagination.currentPage}
+                totalPages={trainsPagination.totalPages}
+                totalItems={trainsPagination.totalItems}
+                pageSize={trainsPagination.pageSize}
+                startIndex={trainsPagination.startIndex}
+                endIndex={trainsPagination.endIndex}
+                onPageChange={trainsPagination.setPage}
+                onPageSizeChange={trainsPagination.setPageSize}
+                pageSizeOptions={[9, 18, 36]}
+                itemLabel="armada"
+              />
+            </section>
+          )
+        })()}
 
         {/* ══════════════════════════════════════════════════════════════════════════
             TAB 4: MANAJEMEN JALUR & RUTE (ROUTES)
         ══════════════════════════════════════════════════════════════════════════ */}
         {activeTab === 'routes' && (
-          <section className="rh-card" style={{ padding: '1.5rem' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem', marginBottom: '1.25rem' }}>
+          <section className="rh-card" style={{ padding: '1.35rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '1rem' }}>
               <div>
-                <h2 className="rh-h3" style={{ margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <Navigation size={22} color="var(--rh-primary)" /> Manajemen Jalur &amp; Koridor Rel
-                </h2>
-                <p style={{ margin: '0.2rem 0 0', color: 'var(--rh-text-2)', fontSize: '0.88rem' }}>
-                  Daftar jalur kereta api aktif, stasiun singgah simpul, estimasi jarak KM, dan pendaftaran rute baru.
-                </p>
+                <h2 className="rh-h4" style={{ margin: 0 }}>Jalur &amp; Koridor Rel ({filteredRoutes.length})</h2>
+                <small style={{ color: '#64748b' }}>Daftar koridor perjalanan antar stasiun simpul dan jarak tempuh</small>
               </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <span className="rh-badge rh-badge-primary">{routes.length} Koridor Aktif</span>
-                <button
-                  type="button"
-                  className="rh-btn rh-btn-primary rh-btn-sm"
-                  onClick={() => setRouteModalOpen(true)}
-                >
-                  <Plus size={15} style={{ marginRight: 4 }} /> Tambah Jalur / Rute Baru
-                </button>
-              </div>
+              <button
+                type="button"
+                className="rh-btn rh-btn-primary rh-btn-sm"
+                onClick={() => setRouteModalOpen(true)}
+              >
+                <Plus size={14} /> Tambah Rute
+              </button>
             </div>
 
-            <div style={{ display: 'grid', gap: '0.75rem' }}>
-              {routes.map(r => (
-                <article
-                  key={r.id}
-                  style={{
-                    display: 'flex',
-                    flexWrap: 'wrap',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    padding: '1rem 1.25rem',
-                    borderRadius: 10,
-                    border: '1px solid var(--rh-border)',
-                    background: 'var(--rh-surface)',
-                  }}
-                >
-                  <div>
-                    <strong style={{ fontSize: '1.05rem', color: 'var(--rh-primary)' }}>{r.name}</strong>
-                    <div style={{ display: 'flex', gap: '1rem', marginTop: '0.35rem', fontSize: '0.82rem', color: 'var(--rh-text-2)' }}>
-                      <span>Jarak Tempuh: <strong>{r.distance_km || 450} KM</strong></span>
-                      <span>Relasi: <strong>Jalur Utama Lintas Jawa</strong></span>
-                    </div>
-                  </div>
-                  <span className="rh-badge rh-badge-secondary">Operasional Jalur Aktif</span>
-                </article>
-              ))}
-            </div>
+            <AdminFilterBar
+              searchValue={routeSearch}
+              onSearchChange={(val) => { setRouteSearch(val); routesPagination.setPage(1) }}
+              searchPlaceholder="Cari nama rute atau jarak KM..."
+              searchLabel="Cari rute kereta"
+              activeFilterCount={routeSearch.trim() ? 1 : 0}
+              onReset={() => { setRouteSearch(''); routesPagination.setPage(1) }}
+              resultText={`${filteredRoutes.length} koridor`}
+            />
+
+            <AdminTableRegion label="Tabel koridor rute kereta">
+              <table className="rh-admin-table" style={{ minWidth: 560 }}>
+                <thead>
+                  <tr>
+                    <th>Nama Koridor / Rute</th>
+                    <th>Jarak Tempuh</th>
+                    <th>Wilayah</th>
+                    <th style={{ textAlign: 'right' }}>Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {routesPagination.pageItems.length === 0 ? (
+                    <tr>
+                      <td colSpan={4} style={{ padding: '2.25rem', textAlign: 'center', color: '#64748b' }}>
+                        Tidak ada rute yang cocok dengan pencarian.
+                      </td>
+                    </tr>
+                  ) : (
+                    routesPagination.pageItems.map(r => (
+                      <tr key={r.id}>
+                        <td><strong style={{ color: 'var(--rh-primary)' }}>{r.name}</strong></td>
+                        <td style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+                          <strong>{r.distance_km || 450} KM</strong>
+                        </td>
+                        <td style={{ color: '#64748b' }}>Jalur Utama Lintas Jawa</td>
+                        <td style={{ textAlign: 'right' }}>
+                          <span className="rh-badge rh-badge-primary">Aktif</span>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </AdminTableRegion>
+
+            <AdminPagination
+              currentPage={routesPagination.currentPage}
+              totalPages={routesPagination.totalPages}
+              totalItems={routesPagination.totalItems}
+              pageSize={routesPagination.pageSize}
+              startIndex={routesPagination.startIndex}
+              endIndex={routesPagination.endIndex}
+              onPageChange={routesPagination.setPage}
+              onPageSizeChange={routesPagination.setPageSize}
+              pageSizeOptions={[12, 24, 50]}
+              itemLabel="rute"
+            />
           </section>
         )}
 
@@ -2164,23 +2428,37 @@ function AdminDashboardContent() {
             TAB 5: MANAJEMEN PETUGAS & AKUN CEPAT (STAFF)
         ══════════════════════════════════════════════════════════════════════════ */}
         {activeTab === 'staff' && (
-          <section className="rh-card" style={{ padding: '1.5rem' }}>
+          <section className="rh-card" style={{ padding: '1.35rem' }}>
             {/* Header Title & Actions */}
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '1rem' }}>
-              <h2 className="rh-h4" style={{ margin: 0 }}>
-                Petugas Operasional
-              </h2>
+              <div>
+                <h2 className="rh-h4" style={{ margin: 0 }}>
+                  Petugas Operasional
+                </h2>
+                <small style={{ color: '#64748b' }}>
+                  Password default <code>j01–j25@gmail.com</code>: <strong>{DEFAULT_STAFF_PASSWORD}</strong>
+                </small>
+              </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="rh-btn rh-btn-ghost rh-btn-sm"
+                  onClick={() => {
+                    const text = PRE_BUNDLED_STAFF.map(s => `${s.fullName} | Email: ${s.email} | Password: ${s.password} | Rute: ${s.trainName || s.stationCode || '-'}`).join('\n')
+                    copyToClipboard(text, '25 Kredensial Petugas')
+                  }}
+                >
+                  <Copy size={13} /> Salin 25 Akun
+                </button>
                 <button
                   type="button"
                   className="rh-btn rh-btn-secondary rh-btn-sm"
                   onClick={handleExportStaffCatalogCSV}
                   title="Unduh 25 kredensial akun petugas ke format Excel"
                 >
-                  <Download size={14} /> Unduh 25 Petugas (Excel)
+                  <Download size={14} /> Excel
                 </button>
-
                 <button
                   type="button"
                   className="rh-btn rh-btn-secondary rh-btn-sm"
@@ -2190,7 +2468,6 @@ function AdminDashboardContent() {
                   <RefreshCw size={14} className={autoBundling ? 'rh-spin' : ''} />
                   {autoBundling ? 'Memproses...' : 'Auto-Tugaskan'}
                 </button>
-
                 <button
                   type="button"
                   className="rh-btn rh-btn-primary rh-btn-sm"
@@ -2204,50 +2481,15 @@ function AdminDashboardContent() {
               </div>
             </div>
 
-            {/* Compact Default Credential Strip */}
-            <div style={{
-              background: '#f8fafc',
-              border: '1px solid #e2e8f0',
-              borderRadius: 10,
-              padding: '0.65rem 0.9rem',
-              marginBottom: '1.15rem',
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              flexWrap: 'wrap',
-              gap: '0.75rem',
-              fontSize: '0.82rem',
-            }}>
-              <div style={{ color: '#334155' }}>
-                Password default <code>j01–j25@gmail.com</code>:
-                <strong style={{ marginLeft: 6, fontFamily: 'var(--font-mono, monospace)', color: '#0f172a' }}>
-                  {DEFAULT_STAFF_PASSWORD}
-                </strong>
-              </div>
-
-              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-                <button
-                  type="button"
-                  className="rh-btn rh-btn-sm rh-btn-secondary"
-                  onClick={() => {
-                    const text = PRE_BUNDLED_STAFF.map(s => `${s.fullName} | Email: ${s.email} | Password: ${s.password} | Rute: ${s.trainName || s.stationCode || '-'}`).join('\n')
-                    copyToClipboard(text, '25 Kredensial Petugas')
-                  }}
-                >
-                  <Copy size={13} style={{ marginRight: 4 }} /> Salin Daftar Lengkap
-                </button>
-              </div>
-            </div>
-
             {/* Credential Notification Banner if newly created via modal */}
             {createdStaffCredential && (
-              <div style={{ background: '#ecfdf5', border: '1px solid #6ee7b7', borderRadius: 10, padding: '1rem 1.25rem', marginBottom: '1.25rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+              <div style={{ background: '#ecfdf5', border: '1px solid #6ee7b7', borderRadius: 10, padding: '0.85rem 1.1rem', marginBottom: '1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
                 <div>
-                  <strong style={{ color: '#065f46', fontSize: '0.95rem', display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <CheckCircle2 size={16} /> Akun Petugas Baru Berhasil Diaktifkan!
+                  <strong style={{ color: '#065f46', fontSize: '0.9rem', display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <CheckCircle2 size={15} /> Akun Petugas Baru Diaktifkan
                   </strong>
-                  <div style={{ fontSize: '0.85rem', color: '#047857', marginTop: 4 }}>
-                    Email: <code>{createdStaffCredential.email}</code> | Kata Sandi: <code>{createdStaffCredential.password}</code> | Tipe: {createdStaffCredential.type}
+                  <div style={{ fontSize: '0.82rem', color: '#047857', marginTop: 3 }}>
+                    Email: <code>{createdStaffCredential.email}</code> · Password: <code>{createdStaffCredential.password}</code> · {createdStaffCredential.type}
                   </div>
                 </div>
                 <button
@@ -2255,516 +2497,729 @@ function AdminDashboardContent() {
                   className="rh-btn rh-btn-sm rh-btn-primary"
                   onClick={() => copyToClipboard(`Email: ${createdStaffCredential.email}\nPassword: ${createdStaffCredential.password}`, 'Kredensial Petugas')}
                 >
-                  <Copy size={13} style={{ marginRight: 4 }} /> Salin Kredensial
+                  <Copy size={13} /> Salin
                 </button>
               </div>
             )}
 
-            {/* Filter Tabs & Search for Staff Book */}
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '1.25rem', borderBottom: '1px solid var(--rh-border)', paddingBottom: '0.85rem' }}>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem' }}>
-                <button
-                  type="button"
-                  onClick={() => setStaffTabFilter('all')}
-                  className={`rh-btn rh-btn-sm ${staffTabFilter === 'all' ? 'rh-btn-primary' : 'rh-btn-ghost'}`}
-                >
-                  Semua Petugas ({PRE_BUNDLED_STAFF.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setStaffTabFilter('conductor')}
-                  className={`rh-btn rh-btn-sm ${staffTabFilter === 'conductor' ? 'rh-btn-primary' : 'rh-btn-ghost'}`}
-                >
-                  🚆 Kondektur KA (20)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setStaffTabFilter('gate')}
-                  className={`rh-btn rh-btn-sm ${staffTabFilter === 'gate' ? 'rh-btn-primary' : 'rh-btn-ghost'}`}
-                >
-                  🏢 Petugas Gerbang Stasiun (5)
-                </button>
-              </div>
+            {/* Clean Segmented Sub-Views so Admin never scrolls through 3 huge stacked sections */}
+            <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', marginBottom: '1rem' }}>
+              <AdminSegmentedFilter
+                label="Sub-menu petugas operasional"
+                value={staffSubTab}
+                onChange={setStaffSubTab}
+                options={[
+                  { value: 'catalog', label: 'Katalog Petugas', count: PRE_BUNDLED_STAFF.length },
+                  { value: 'assignments', label: 'Penugasan Aktif', count: assignments.length },
+                  { value: 'accounts', label: 'Akun Terdaftar', count: staffUsers.length },
+                ]}
+              />
 
-              <div style={{ minWidth: 260 }}>
-                <div style={{ position: 'relative' }}>
-                  <Search size={14} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--rh-text-3)' }} />
-                  <input
-                    type="text"
-                    className="rh-input"
-                    placeholder="Cari kereta, email (j01), atau stasiun..."
-                    value={staffSearchQuery}
-                    onChange={e => setStaffSearchQuery(e.target.value)}
-                    style={{ paddingLeft: '2rem', height: 34, fontSize: '0.82rem' }}
-                  />
-                </div>
-              </div>
+              {staffSubTab === 'assignments' && (
+                <button
+                  type="button"
+                  className={`rh-btn rh-btn-sm ${assignmentFormOpen ? 'rh-btn-ghost' : 'rh-btn-primary'}`}
+                  onClick={() => setAssignmentFormOpen(prev => !prev)}
+                >
+                  {assignmentFormOpen ? 'Tutup Form Penugasan' : '+ Tugaskan Manual'}
+                </button>
+              )}
             </div>
 
-            {/* Pre-Bundled Staff Cards Grid */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: '1rem', marginBottom: '2.5rem' }}>
-              {PRE_BUNDLED_STAFF
-                .filter(staff => {
-                  if (staffTabFilter !== 'all' && staff.staffType !== staffTabFilter) return false
-                  if (staffSearchQuery.trim()) {
-                    const q = staffSearchQuery.trim().toLowerCase()
-                    const matches = [
-                      staff.fullName,
-                      staff.email,
-                      staff.trainName,
-                      staff.trainNumber,
-                      staff.stationName,
-                      staff.stationCode,
-                      staff.routeNote,
-                    ].some(val => val?.toLowerCase().includes(q))
-                    if (!matches) return false
-                  }
-                  return true
-                })
-                .map(staff => {
-                  const isGate = staff.staffType === 'gate'
-                  return (
-                    <div
-                      key={staff.num}
-                      style={{
-                        padding: '1.1rem',
-                        borderRadius: 14,
-                        border: '1px solid var(--rh-border)',
-                        background: '#ffffff',
-                        boxShadow: '0 2px 8px rgba(0,0,0,0.03)',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        justifyContent: 'space-between',
-                        gap: '0.75rem',
-                      }}
-                    >
-                      <div>
-                        {/* Top Badge & Avatar */}
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 8 }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-                            <span style={{ fontSize: '1.35rem' }}>{staff.avatar}</span>
-                            <div>
-                              <strong style={{ fontSize: '0.92rem', color: 'var(--rh-navy)', display: 'block', lineHeight: 1.2 }}>
-                                {staff.fullName}
-                              </strong>
-                              <span style={{ fontSize: '0.74rem', color: 'var(--rh-text-2)' }}>
-                                {isGate ? 'Pemeriksa Tiket Gerbang (Boarding)' : 'Pemeriksa Tiket di Atas KA'}
+            {/* SUB-VIEW 1: KATALOG 25 PETUGAS */}
+            {staffSubTab === 'catalog' && (
+              <>
+                <AdminFilterBar
+                  searchValue={staffSearchQuery}
+                  onSearchChange={(val) => { setStaffSearchQuery(val); staffCatalogPagination.setPage(1) }}
+                  searchPlaceholder="Cari kereta, email (j01), atau stasiun..."
+                  searchLabel="Cari katalog petugas"
+                  activeFilterCount={(staffTabFilter !== 'all' ? 1 : 0) + (staffSearchQuery.trim() ? 1 : 0)}
+                  onReset={() => { setStaffTabFilter('all'); setStaffSearchQuery(''); staffCatalogPagination.setPage(1) }}
+                  resultText={`${filteredStaffCatalog.length} petugas`}
+                >
+                  <AdminSegmentedFilter
+                    label="Filter tipe petugas"
+                    compact
+                    value={staffTabFilter}
+                    onChange={(val) => { setStaffTabFilter(val); staffCatalogPagination.setPage(1) }}
+                    options={[
+                      { value: 'all', label: 'Semua', count: PRE_BUNDLED_STAFF.length },
+                      { value: 'conductor', label: 'Kondektur', count: 20 },
+                      { value: 'gate', label: 'Gerbang', count: 5 },
+                    ]}
+                  />
+                </AdminFilterBar>
+
+                {staffCatalogPagination.pageItems.length === 0 ? (
+                  <div style={{ padding: '2.25rem', textAlign: 'center', color: '#64748b', fontSize: '0.86rem' }}>
+                    Tidak ada petugas yang cocok dengan pencarian.
+                  </div>
+                ) : (
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: '0.85rem' }}>
+                    {staffCatalogPagination.pageItems.map(staff => {
+                      const isGate = staff.staffType === 'gate'
+                      return (
+                        <div
+                          key={staff.num}
+                          style={{
+                            padding: '1rem',
+                            borderRadius: 12,
+                            border: '1px solid #e2e8f0',
+                            background: '#ffffff',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            justifyContent: 'space-between',
+                            gap: '0.65rem',
+                          }}
+                        >
+                          <div>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.5rem', marginBottom: 6 }}>
+                              <div>
+                                <strong style={{ fontSize: '0.9rem', color: 'var(--rh-navy)', display: 'block', lineHeight: 1.25 }}>
+                                  {staff.fullName}
+                                </strong>
+                                <span style={{ fontSize: '0.73rem', color: '#64748b' }}>
+                                  {isGate ? 'Pemeriksa Tiket Gerbang' : 'Kondektur di Atas KA'}
+                                </span>
+                              </div>
+                              <span
+                                className="rh-badge"
+                                style={{
+                                  fontSize: '0.68rem',
+                                  fontWeight: 700,
+                                  background: isGate ? 'rgba(217, 119, 6, 0.12)' : 'rgba(26, 66, 138, 0.1)',
+                                  color: isGate ? '#b45309' : 'var(--rh-primary)',
+                                }}
+                              >
+                                {isGate ? 'Gate' : 'Kondektur'}
                               </span>
                             </div>
+
+                            <div style={{
+                              padding: '0.45rem 0.6rem',
+                              borderRadius: 8,
+                              background: isGate ? '#fffbeb' : '#f8fafc',
+                              border: `1px solid ${isGate ? '#fde68a' : '#e2e8f0'}`,
+                              marginBottom: '0.55rem',
+                            }}>
+                              <div style={{ fontSize: '0.75rem', fontWeight: 700, color: isGate ? '#92400e' : 'var(--rh-navy)' }}>
+                                {isGate ? `Stasiun ${staff.stationName} (${staff.stationCode})` : `${staff.trainName} (${staff.trainNumber})`}
+                              </div>
+                              {staff.routeNote && (
+                                <small style={{ color: '#64748b', fontSize: '0.7rem', display: 'block', marginTop: 2 }}>
+                                  {staff.routeNote}
+                                </small>
+                              )}
+                            </div>
+
+                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.4rem', fontSize: '0.76rem' }}>
+                              <div style={{ background: '#f1f5f9', padding: '0.32rem 0.5rem', borderRadius: 6 }}>
+                                <span style={{ color: '#64748b', fontSize: '0.67rem', display: 'block' }}>Email</span>
+                                <code style={{ fontWeight: 700, color: '#0f172a' }}>{staff.email}</code>
+                              </div>
+                              <div style={{ background: '#f1f5f9', padding: '0.32rem 0.5rem', borderRadius: 6 }}>
+                                <span style={{ color: '#64748b', fontSize: '0.67rem', display: 'block' }}>Password</span>
+                                <code style={{ fontWeight: 700, color: '#059669' }}>{staff.password}</code>
+                              </div>
+                            </div>
+                          </div>
+
+                          <div style={{ display: 'flex', gap: '0.4rem' }}>
+                            <button
+                              type="button"
+                              className="rh-btn rh-btn-secondary rh-btn-xs"
+                              style={{ flex: 1, justifyContent: 'center' }}
+                              onClick={() => copyToClipboard(`Email: ${staff.email}\nPassword: ${staff.password}`, staff.fullName)}
+                            >
+                              <Copy size={12} /> Salin
+                            </button>
+
+                            <button
+                              type="button"
+                              className="rh-btn rh-btn-primary rh-btn-xs"
+                              style={{ flex: 1.3, justifyContent: 'center' }}
+                              onClick={() => handleQuickLoginAsStaff(staff.email, staff.password)}
+                              title={`Beralih login sebagai ${staff.email} ke dashboard petugas`}
+                            >
+                              <LogIn size={12} /> Masuk Cepat
+                            </button>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
+
+                <AdminPagination
+                  currentPage={staffCatalogPagination.currentPage}
+                  totalPages={staffCatalogPagination.totalPages}
+                  totalItems={staffCatalogPagination.totalItems}
+                  pageSize={staffCatalogPagination.pageSize}
+                  startIndex={staffCatalogPagination.startIndex}
+                  endIndex={staffCatalogPagination.endIndex}
+                  onPageChange={staffCatalogPagination.setPage}
+                  onPageSizeChange={staffCatalogPagination.setPageSize}
+                  pageSizeOptions={[9, 15, 25]}
+                  itemLabel="petugas"
+                />
+              </>
+            )}
+
+            {/* SUB-VIEW 2: PENUGASAN AKTIF */}
+            {staffSubTab === 'assignments' && (
+              <>
+                {assignmentFormOpen && (
+                  <form onSubmit={handleAssignStaff} style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 12, padding: '1rem', marginBottom: '1rem' }}>
+                    <strong style={{ display: 'block', fontSize: '0.88rem', marginBottom: '0.65rem', color: '#0f172a' }}>
+                      Tugaskan Petugas ke Jadwal Kereta
+                    </strong>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.65rem', alignItems: 'end' }}>
+                      <label className="rh-input-group" style={{ margin: 0 }}>
+                        <span className="rh-label-text">Petugas Operasional</span>
+                        <select className="rh-input" value={selectedStaffId} onChange={e => setSelectedStaffId(e.target.value)} required>
+                          <option value="">-- Pilih Petugas --</option>
+                          {staffUsers.map(stf => (
+                            <option key={stf.id} value={stf.id}>
+                              {stf.full_name} ({stf.email}) · {stf.staff_type === 'gate' ? 'Gerbang' : 'Kondektur'}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+
+                      <label className="rh-input-group" style={{ margin: 0 }}>
+                        <span className="rh-label-text">Jadwal Keberangkatan KA</span>
+                        <select className="rh-input" value={selectedScheduleId} onChange={e => setSelectedScheduleId(e.target.value)} required>
+                          <option value="">-- Pilih Jadwal --</option>
+                          {(() => {
+                            const list = [...assignableSchedules]
+                            if (selectedScheduleId && !list.some(s => s.id === selectedScheduleId)) {
+                              const found = journeySchedules.find(s => s.id === selectedScheduleId) || schedules.find(s => s.id === selectedScheduleId)
+                              if (found) list.unshift(found)
+                            }
+                            return list.map(sch => (
+                              <option key={sch.id} value={sch.id}>
+                                {sch.trains?.name} · {sch.routes?.name} ({formatDate(sch.departure_time)} {formatTime(sch.departure_time)})
+                              </option>
+                            ))
+                          })()}
+                        </select>
+                      </label>
+
+                      <button type="submit" className="rh-btn rh-btn-primary" disabled={assigning} style={{ minHeight: 42 }}>
+                        {assigning ? <RefreshCw size={15} className="rh-spin" /> : 'Simpan Penugasan'}
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                <AdminFilterBar
+                  searchValue={assignmentSearch}
+                  onSearchChange={(val) => { setAssignmentSearch(val); assignmentsPagination.setPage(1) }}
+                  searchPlaceholder="Cari nama petugas, email, kereta, atau rute..."
+                  searchLabel="Cari penugasan aktif"
+                  activeFilterCount={assignmentSearch.trim() ? 1 : 0}
+                  onReset={() => { setAssignmentSearch(''); assignmentsPagination.setPage(1) }}
+                  resultText={`${filteredAssignments.length} penugasan`}
+                />
+
+                <AdminTableRegion label="Tabel penugasan petugas aktif">
+                  <table className="rh-admin-table" style={{ minWidth: 680 }}>
+                    <thead>
+                      <tr>
+                        <th>Petugas</th>
+                        <th>Kereta Api</th>
+                        <th>Rute</th>
+                        <th>Berangkat</th>
+                        <th style={{ textAlign: 'right' }}>Aksi</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {assignmentsPagination.pageItems.length === 0 ? (
+                        <tr>
+                          <td colSpan={5} style={{ padding: '2.25rem', textAlign: 'center', color: '#64748b' }}>
+                            {assignments.length === 0
+                              ? 'Belum ada penugasan manual di database. Jadwal otomatis menggunakan paket petugas bawaan.'
+                              : 'Tidak ada penugasan yang cocok dengan pencarian.'}
+                          </td>
+                        </tr>
+                      ) : (
+                        assignmentsPagination.pageItems.map(a => (
+                          <tr key={a.id}>
+                            <td>
+                              <strong>{a.profiles?.full_name || 'Petugas'}</strong>
+                              <small style={{ display: 'block', color: '#64748b', fontSize: '0.75rem' }}>{a.profiles?.email}</small>
+                            </td>
+                            <td><strong>{a.schedules?.trains?.name}</strong></td>
+                            <td>{a.schedules?.routes?.name}</td>
+                            <td style={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
+                              {formatDate(a.schedules?.departure_time)} {formatTime(a.schedules?.departure_time)}
+                            </td>
+                            <td style={{ textAlign: 'right' }}>
+                              <button
+                                type="button"
+                                className="rh-btn rh-btn-ghost rh-btn-xs"
+                                style={{ color: 'var(--rh-danger)' }}
+                                onClick={() => handleRemoveAssignment(a.id)}
+                              >
+                                <Trash2 size={14} /> Hapus
+                              </button>
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </AdminTableRegion>
+
+                <AdminPagination
+                  currentPage={assignmentsPagination.currentPage}
+                  totalPages={assignmentsPagination.totalPages}
+                  totalItems={assignmentsPagination.totalItems}
+                  pageSize={assignmentsPagination.pageSize}
+                  startIndex={assignmentsPagination.startIndex}
+                  endIndex={assignmentsPagination.endIndex}
+                  onPageChange={assignmentsPagination.setPage}
+                  onPageSizeChange={assignmentsPagination.setPageSize}
+                  itemLabel="penugasan"
+                />
+              </>
+            )}
+
+            {/* SUB-VIEW 3: AKUN PETUGAS TERDAFTAR DI DB */}
+            {staffSubTab === 'accounts' && (
+              <>
+                <AdminFilterBar
+                  searchValue={staffAccountSearch}
+                  onSearchChange={(val) => { setStaffAccountSearch(val); staffAccountsPagination.setPage(1) }}
+                  searchPlaceholder="Cari nama atau email akun petugas..."
+                  searchLabel="Cari akun petugas terdaftar"
+                  activeFilterCount={(staffAccountSearch.trim() ? 1 : 0) + (staffAccountTypeFilter !== 'all' ? 1 : 0)}
+                  onReset={() => { setStaffAccountSearch(''); setStaffAccountTypeFilter('all'); staffAccountsPagination.setPage(1) }}
+                  resultText={`${filteredStaffAccounts.length} akun`}
+                >
+                  <AdminSegmentedFilter
+                    label="Filter posisi petugas terdaftar"
+                    compact
+                    value={staffAccountTypeFilter}
+                    onChange={(val) => { setStaffAccountTypeFilter(val); staffAccountsPagination.setPage(1) }}
+                    options={[
+                      { value: 'all', label: 'Semua' },
+                      { value: 'conductor', label: 'Kondektur' },
+                      { value: 'gate', label: 'Gerbang' },
+                    ]}
+                  />
+                </AdminFilterBar>
+
+                {staffAccountsPagination.pageItems.length === 0 ? (
+                  <div style={{ padding: '2.25rem', textAlign: 'center', color: '#64748b', fontSize: '0.86rem' }}>
+                    Tidak ada akun petugas terdaftar yang cocok.
+                  </div>
+                ) : (
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: '0.75rem' }}>
+                    {staffAccountsPagination.pageItems.map(stf => {
+                      const isGate = stf.staff_type === 'gate'
+                      return (
+                        <div key={stf.id} style={{ padding: '0.85rem 1rem', borderRadius: 10, border: '1px solid #e2e8f0', background: '#ffffff' }}>
+                          <strong style={{ fontSize: '0.9rem', display: 'block', marginBottom: 2 }}>{stf.full_name}</strong>
+                          <div style={{ fontSize: '0.78rem', color: '#64748b', marginBottom: 6 }}>
+                            <code>{stf.email}</code>
                           </div>
                           <span
                             className="rh-badge"
                             style={{
-                              fontSize: '0.68rem',
+                              fontSize: '0.7rem',
                               fontWeight: 700,
                               background: isGate ? 'rgba(217, 119, 6, 0.12)' : 'rgba(26, 66, 138, 0.1)',
                               color: isGate ? '#b45309' : 'var(--rh-primary)',
                             }}
                           >
-                            {isGate ? 'Gate Officer' : 'Kondektur KA'}
+                            {isGate ? 'Petugas Gerbang Stasiun' : 'Kondektur KA'}
                           </span>
                         </div>
-
-                        {/* Assignment Target */}
-                        <div style={{
-                          padding: '0.5rem 0.65rem',
-                          borderRadius: 8,
-                          background: isGate ? '#fffbeb' : '#f8fafc',
-                          border: `1px solid ${isGate ? '#fde68a' : '#e2e8f0'}`,
-                          marginBottom: '0.65rem',
-                        }}>
-                          <div style={{ fontSize: '0.76rem', fontWeight: 700, color: isGate ? '#92400e' : 'var(--rh-navy)' }}>
-                            {isGate ? `🏢 Pos Stasiun: ${staff.stationName} (${staff.stationCode})` : `🚆 Paket Otomatis: ${staff.trainName} (${staff.trainNumber})`}
-                          </div>
-                          {staff.routeNote && (
-                            <small style={{ color: 'var(--rh-text-2)', fontSize: '0.7rem', display: 'block', marginTop: 2 }}>
-                              Relasi: {staff.routeNote}
-                            </small>
-                          )}
-                        </div>
-
-                        {/* Credentials Details */}
-                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.45rem', fontSize: '0.78rem' }}>
-                          <div style={{ background: '#f1f5f9', padding: '0.35rem 0.55rem', borderRadius: 6 }}>
-                            <span style={{ color: 'var(--rh-text-3)', fontSize: '0.68rem', display: 'block' }}>Email:</span>
-                            <code style={{ fontWeight: 700, color: '#0f172a' }}>{staff.email}</code>
-                          </div>
-                          <div style={{ background: '#f1f5f9', padding: '0.35rem 0.55rem', borderRadius: 6 }}>
-                            <span style={{ color: 'var(--rh-text-3)', fontSize: '0.68rem', display: 'block' }}>Password:</span>
-                            <code style={{ fontWeight: 700, color: '#059669' }}>{staff.password}</code>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Action Buttons */}
-                      <div style={{ display: 'flex', gap: '0.45rem', marginTop: 4 }}>
-                        <button
-                          type="button"
-                          className="rh-btn rh-btn-secondary rh-btn-xs"
-                          style={{ flex: 1, justifyContent: 'center' }}
-                          onClick={() => copyToClipboard(`Email: ${staff.email}\nPassword: ${staff.password}`, staff.fullName)}
-                        >
-                          <Copy size={12} style={{ marginRight: 4 }} /> Salin
-                        </button>
-
-                        <button
-                          type="button"
-                          className="rh-btn rh-btn-primary rh-btn-xs"
-                          style={{ flex: 1.4, justifyContent: 'center' }}
-                          onClick={() => handleQuickLoginAsStaff(staff.email, staff.password)}
-                          title={`Beralih login sebagai ${staff.email} ke dashboard petugas`}
-                        >
-                          <LogIn size={12} style={{ marginRight: 4 }} /> Masuk Cepat
-                        </button>
-                      </div>
-                    </div>
-                  )
-                })}
-            </div>
-
-            {/* Assignment Form */}
-            <form onSubmit={handleAssignStaff} style={{ background: 'var(--rh-surface)', border: '1px solid var(--rh-border)', borderRadius: 12, padding: '1.25rem', marginBottom: '1.5rem' }}>
-              <strong style={{ display: 'block', fontSize: '0.95rem', marginBottom: '0.75rem' }}>
-                Formulir Penugasan Manual / Modifikasi Petugas ke Jadwal Kereta
-              </strong>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '0.75rem', alignItems: 'end' }}>
-                <label className="rh-input-group" style={{ margin: 0 }}>
-                  <span className="rh-label-text">Pilih Petugas Operasional</span>
-                  <select className="rh-input" value={selectedStaffId} onChange={e => setSelectedStaffId(e.target.value)} required>
-                    <option value="">-- Pilih Petugas --</option>
-                    {staffUsers.map(stf => (
-                      <option key={stf.id} value={stf.id}>
-                        {stf.full_name} ({stf.email}) · {stf.staff_type === 'gate' ? 'Petugas Gerbang' : 'Kondektur KA'}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <label className="rh-input-group" style={{ margin: 0 }}>
-                  <span className="rh-label-text">Pilih Jadwal Keberangkatan KA</span>
-                  <select className="rh-input" value={selectedScheduleId} onChange={e => setSelectedScheduleId(e.target.value)} required>
-                    <option value="">-- Pilih Jadwal Perjalanan --</option>
-                    {(() => {
-                      const list = [...assignableSchedules]
-                      if (selectedScheduleId && !list.some(s => s.id === selectedScheduleId)) {
-                        const found = journeySchedules.find(s => s.id === selectedScheduleId) || schedules.find(s => s.id === selectedScheduleId)
-                        if (found) list.unshift(found)
-                      }
-                      return list.map(sch => (
-                        <option key={sch.id} value={sch.id}>
-                          {sch.trains?.name} · {sch.routes?.name} ({formatDate(sch.departure_time)} {formatTime(sch.departure_time)})
-                        </option>
-                      ))
-                    })()}
-                  </select>
-                </label>
-
-                <button type="submit" className="rh-btn rh-btn-primary" disabled={assigning} style={{ minHeight: 44 }}>
-                  {assigning ? <RefreshCw size={16} className="rh-spin" /> : 'Tugaskan Petugas'}
-                </button>
-              </div>
-            </form>
-
-            {/* Active Assignments Table */}
-            <h3 className="rh-h4" style={{ margin: '0 0 0.75rem' }}>Daftar Penugasan Petugas Aktif ({assignments.length})</h3>
-            <div style={{ overflowX: 'auto', marginBottom: '2rem' }}>
-              <table style={{ width: '100%', minWidth: 700, borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.88rem' }}>
-                <thead>
-                  <tr style={{ borderBottom: '2px solid var(--rh-border)', color: 'var(--rh-text-2)', fontSize: '0.8rem', textTransform: 'uppercase' }}>
-                    <th style={{ padding: '0.65rem 0.5rem' }}>Petugas</th>
-                    <th style={{ padding: '0.65rem 0.5rem' }}>Kereta Api</th>
-                    <th style={{ padding: '0.65rem 0.5rem' }}>Rute</th>
-                    <th style={{ padding: '0.65rem 0.5rem' }}>Waktu Berangkat</th>
-                    <th style={{ padding: '0.65rem 0.5rem', textAlign: 'right' }}>Aksi</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {assignments.length === 0 ? (
-                    <tr>
-                      <td colSpan={5} style={{ padding: '2rem', textAlign: 'center', color: 'var(--rh-text-3)' }}>
-                        Belum ada penugasan aktif di database. Jadwal otomatis menggunakan paket petugas bawaan.
-                      </td>
-                    </tr>
-                  ) : (
-                    assignments.map(a => {
-                      return (
-                        <tr key={a.id} style={{ borderBottom: '1px solid var(--rh-border)' }}>
-                          <td style={{ padding: '0.75rem 0.5rem' }}>
-                            <strong>{a.profiles?.full_name || 'Petugas'}</strong>
-                            <small style={{ display: 'block', color: 'var(--rh-text-2)' }}>{a.profiles?.email}</small>
-                          </td>
-                          <td style={{ padding: '0.75rem 0.5rem' }}><strong>{a.schedules?.trains?.name}</strong></td>
-                          <td style={{ padding: '0.75rem 0.5rem' }}>{a.schedules?.routes?.name}</td>
-                          <td style={{ padding: '0.75rem 0.5rem', whiteSpace: 'nowrap' }}>
-                            {formatDate(a.schedules?.departure_time)} {formatTime(a.schedules?.departure_time)}
-                          </td>
-                          <td style={{ padding: '0.75rem 0.5rem', textAlign: 'right' }}>
-                            <button
-                              type="button"
-                              className="rh-btn rh-btn-ghost rh-btn-sm"
-                              style={{ color: 'var(--rh-danger)' }}
-                              onClick={() => handleRemoveAssignment(a.id)}
-                            >
-                              <Trash2 size={15} /> Hapus
-                            </button>
-                          </td>
-                        </tr>
                       )
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
-
-            {/* List All Staff Members */}
-            <h3 className="rh-h4" style={{ margin: '0 0 0.75rem' }}>Daftar Seluruh Akun Petugas ({staffUsers.length})</h3>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '0.75rem' }}>
-              {staffUsers.map(stf => {
-                const isGate = stf.staff_type === 'gate'
-                return (
-                  <div key={stf.id} style={{ padding: '0.85rem 1rem', borderRadius: 10, border: '1px solid var(--rh-border)', background: '#fff' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 4 }}>
-                      <strong style={{ fontSize: '0.92rem' }}>{stf.full_name}</strong>
-                    </div>
-                    <div style={{ fontSize: '0.8rem', color: 'var(--rh-text-2)', marginBottom: 6 }}>
-                      <code>{stf.email}</code>
-                    </div>
-                    <div style={{ fontSize: '0.75rem', color: isGate ? '#b45309' : '#1d4ed8', fontWeight: 600 }}>
-                      {isGate ? '🏢 Petugas Gerbang Stasiun (Gate)' : '🚆 Petugas Kondektur KA'}
-                    </div>
+                    })}
                   </div>
-                )
-              })}
-            </div>
+                )}
+
+                <AdminPagination
+                  currentPage={staffAccountsPagination.currentPage}
+                  totalPages={staffAccountsPagination.totalPages}
+                  totalItems={staffAccountsPagination.totalItems}
+                  pageSize={staffAccountsPagination.pageSize}
+                  startIndex={staffAccountsPagination.startIndex}
+                  endIndex={staffAccountsPagination.endIndex}
+                  onPageChange={staffAccountsPagination.setPage}
+                  onPageSizeChange={staffAccountsPagination.setPageSize}
+                  pageSizeOptions={[12, 24, 48]}
+                  itemLabel="akun"
+                />
+              </>
+            )}
           </section>
         )}
 
         {/* ══════════════════════════════════════════════════════════════════════════
             TAB 6: LAPORAN KEUANGAN & OPERASIONAL (FINANCE)
         ══════════════════════════════════════════════════════════════════════════ */}
-        {activeTab === 'finance' && (
-          <section className="rh-card" style={{ padding: '1.5rem' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '1rem' }}>
-              <h2 className="rh-h4" style={{ margin: 0 }}>
-                Laporan Keuangan
-              </h2>
+        {activeTab === 'finance' && (() => {
+          const financeFilterCount =
+            (financialCategoryFilter !== 'all' ? 1 : 0)
+            + (financialStatusFilter !== 'all' ? 1 : 0)
+            + (financialMethodFilter !== 'all' ? 1 : 0)
+            + (financialSearch.trim() ? 1 : 0)
+            + (financialDateFrom || financialDateTo ? 1 : 0)
+          const advancedFinanceCount =
+            (financialMethodFilter !== 'all' ? 1 : 0)
+            + (financialDateFrom || financialDateTo ? 1 : 0)
+          const isFinanceFiltered = financeFilterCount > 0
+          const summaryToShow = isFinanceFiltered ? filteredFinanceSummary : financialData
+          const resetFinanceFilters = () => {
+            setFinancialCategoryFilter('all')
+            setFinancialStatusFilter('all')
+            setFinancialMethodFilter('all')
+            setFinancialSearch('')
+            setFinancialDatePreset('all')
+            setFinancialDateFrom('')
+            setFinancialDateTo('')
+            financePagination.setPage(1)
+          }
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
-                <button
-                  type="button"
-                  className="rh-btn rh-btn-sm rh-btn-secondary"
-                  onClick={handleExportFinancialCSV}
+          return (
+            <section className="rh-card" style={{ padding: '1.35rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '1rem' }}>
+                <div>
+                  <h2 className="rh-h4" style={{ margin: 0 }}>
+                    Transaksi &amp; Laporan Keuangan
+                  </h2>
+                  <small style={{ color: '#64748b' }}>
+                    {isFinanceFiltered
+                      ? `Ringkasan berdasarkan ${filteredTransactions.length} transaksi terfilter`
+                      : `Rekapitulasi ${financialData.transactions.length} transaksi tiket, kuliner, dan refund`}
+                  </small>
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="rh-btn rh-btn-sm rh-btn-secondary"
+                    onClick={handleExportFinancialCSV}
+                  >
+                    <Download size={14} /> Excel{isFinanceFiltered ? ' (Terfilter)' : ''}
+                  </button>
+                  <button
+                    type="button"
+                    className="rh-btn rh-btn-sm rh-btn-ghost"
+                    onClick={() => window.print()}
+                  >
+                    <Printer size={14} /> Cetak
+                  </button>
+                  <button
+                    type="button"
+                    className="rh-btn rh-btn-sm rh-btn-primary"
+                    onClick={loadFinancialData}
+                    disabled={financialLoading}
+                  >
+                    <RefreshCw size={14} className={financialLoading ? 'rh-spin' : ''} /> Muat Ulang
+                  </button>
+                </div>
+              </div>
+
+              {/* Clean Unified KPI Strip (matches Overview, never chunky) */}
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+                  background: '#ffffff',
+                  border: '1px solid #e2e8f0',
+                  borderRadius: 12,
+                  overflow: 'hidden',
+                  marginBottom: '1rem',
+                }}
+              >
+                {[
+                  { label: 'Tiket (Gross)', value: formatIDR(summaryToShow.ticketRevenue), color: '#1a428a' },
+                  { label: 'Kuliner Restorasi', value: formatIDR(summaryToShow.foodRevenue), color: '#059669' },
+                  { label: 'Refund Pembatalan', value: `- ${formatIDR(summaryToShow.refundDeductions)}`, color: '#dc2626' },
+                  { label: 'Pendapatan Bersih', value: formatIDR(summaryToShow.netRevenue), color: '#065f46', highlight: true },
+                ].map((kpi, idx) => (
+                  <div
+                    key={kpi.label}
+                    style={{
+                      padding: '0.9rem 1.1rem',
+                      background: kpi.highlight ? '#ecfdf5' : '#ffffff',
+                      borderTop: idx > 0 ? '1px solid #f1f5f9' : 'none',
+                      borderLeft: idx > 0 ? '1px solid #f1f5f9' : 'none',
+                    }}
+                  >
+                    <span style={{ display: 'block', fontSize: '0.74rem', fontWeight: 600, color: kpi.highlight ? '#047857' : '#64748b' }}>
+                      {kpi.label}
+                    </span>
+                    <strong style={{ display: 'block', fontSize: '1.2rem', fontWeight: 800, color: kpi.color, marginTop: '0.2rem', fontVariantNumeric: 'tabular-nums' }}>
+                      {kpi.value}
+                    </strong>
+                  </div>
+                ))}
+              </div>
+
+              {/* Clean Filter Bar for Transactions */}
+              <AdminFilterBar
+                searchValue={financialSearch}
+                onSearchChange={(val) => { setFinancialSearch(val); financePagination.setPage(1) }}
+                searchPlaceholder="Cari kode transaksi, kereta, rute, atau pemesan..."
+                searchLabel="Cari transaksi keuangan"
+                activeFilterCount={financeFilterCount}
+                onReset={resetFinanceFilters}
+                resultText={`${filteredTransactions.length} transaksi`}
+                advancedLabel="Metode & Tanggal"
+                advancedActiveCount={advancedFinanceCount}
+                advancedFilters={
+                  <>
+                    <select
+                      className="rh-admin-compact-select"
+                      aria-label="Filter metode pembayaran"
+                      value={financialMethodFilter}
+                      onChange={(e) => { setFinancialMethodFilter(e.target.value); financePagination.setPage(1) }}
+                    >
+                      <option value="all">Semua Metode</option>
+                      {availableFinanceMethods.map(m => (
+                        <option key={m.value} value={m.value}>{m.label}</option>
+                      ))}
+                    </select>
+
+                    <select
+                      className="rh-admin-compact-select"
+                      aria-label="Pintasan rentang tanggal transaksi"
+                      value={financialDatePreset}
+                      onChange={(e) => { applyFinancialDatePreset(e.target.value); financePagination.setPage(1) }}
+                    >
+                      <option value="all">Semua Tanggal</option>
+                      <option value="today">Hari Ini</option>
+                      <option value="7d">7 Hari Terakhir</option>
+                      <option value="30d">30 Hari Terakhir</option>
+                      <option value="custom">Rentang Kustom</option>
+                    </select>
+
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.78rem', color: '#475569' }}>
+                      <span>Dari</span>
+                      <input
+                        type="date"
+                        className="rh-admin-compact-date"
+                        value={financialDateFrom}
+                        onChange={(e) => {
+                          setFinancialDateFrom(e.target.value)
+                          setFinancialDatePreset('custom')
+                          financePagination.setPage(1)
+                        }}
+                      />
+                    </label>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.78rem', color: '#475569' }}>
+                      <span>Sampai</span>
+                      <input
+                        type="date"
+                        className="rh-admin-compact-date"
+                        value={financialDateTo}
+                        onChange={(e) => {
+                          setFinancialDateTo(e.target.value)
+                          setFinancialDatePreset('custom')
+                          financePagination.setPage(1)
+                        }}
+                      />
+                    </label>
+                  </>
+                }
+              >
+                <AdminSegmentedFilter
+                  label="Filter kategori transaksi"
+                  compact
+                  value={financialCategoryFilter}
+                  onChange={(val) => { setFinancialCategoryFilter(val); financePagination.setPage(1) }}
+                  options={[
+                    { value: 'all', label: 'Semua' },
+                    { value: 'ticket', label: 'Tiket' },
+                    { value: 'food', label: 'Kuliner' },
+                    { value: 'refund', label: 'Refund' },
+                  ]}
+                />
+
+                <select
+                  className="rh-admin-compact-select"
+                  aria-label="Filter status transaksi"
+                  value={financialStatusFilter}
+                  onChange={(e) => { setFinancialStatusFilter(e.target.value); financePagination.setPage(1) }}
                 >
-                  <Download size={14} /> Excel
-                </button>
-                <button
-                  type="button"
-                  className="rh-btn rh-btn-sm rh-btn-ghost"
-                  onClick={() => window.print()}
-                >
-                  <Printer size={14} /> Cetak
-                </button>
-                <button
-                  type="button"
-                  className="rh-btn rh-btn-sm rh-btn-primary"
-                  onClick={loadFinancialData}
-                  disabled={financialLoading}
-                >
-                  <RefreshCw size={14} className={financialLoading ? 'rh-spin' : ''} /> Muat Ulang
-                </button>
-              </div>
-            </div>
+                  <option value="all">Semua Status</option>
+                  <option value="paid">Terbayar / Selesai</option>
+                  <option value="pending">Menunggu</option>
+                  <option value="refunded">Dikembalikan</option>
+                  <option value="expired">Kedaluwarsa</option>
+                </select>
+              </AdminFilterBar>
 
-            {/* Financial KPI Cards */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem', marginBottom: '1.5rem' }}>
-              <div style={{ border: '1px solid var(--rh-border)', borderRadius: 12, padding: '1.25rem', background: '#fff' }}>
-                <span style={{ fontSize: '0.85rem', color: 'var(--rh-text-2)' }}>Pendapatan Tiket (Gross)</span>
-                <strong style={{ display: 'block', fontSize: '1.6rem', color: 'var(--rh-primary)', margin: '0.25rem 0' }}>
-                  {formatIDR(financialData.ticketRevenue)}
-                </strong>
-                <small style={{ color: 'var(--rh-text-3)' }}>Dari seluruh pemesanan tiket terkonfirmasi</small>
-              </div>
-
-              <div style={{ border: '1px solid var(--rh-border)', borderRadius: 12, padding: '1.25rem', background: '#fff' }}>
-                <span style={{ fontSize: '0.85rem', color: 'var(--rh-text-2)' }}>Penjualan Kuliner Restorasi KA</span>
-                <strong style={{ display: 'block', fontSize: '1.6rem', color: '#059669', margin: '0.25rem 0' }}>
-                  {formatIDR(financialData.foodRevenue)}
-                </strong>
-                <small style={{ color: 'var(--rh-text-3)' }}>Onboard dining &amp; snack express</small>
-              </div>
-
-              <div style={{ border: '1px solid var(--rh-border)', borderRadius: 12, padding: '1.25rem', background: '#fff' }}>
-                <span style={{ fontSize: '0.85rem', color: 'var(--rh-text-2)' }}>Refund &amp; Pembatalan Tiket</span>
-                <strong style={{ display: 'block', fontSize: '1.6rem', color: '#dc2626', margin: '0.25rem 0' }}>
-                  - {formatIDR(financialData.refundDeductions)}
-                </strong>
-                <small style={{ color: 'var(--rh-text-3)' }}>Pengembalian dana pembatalan penumpang</small>
-              </div>
-
-              <div style={{ border: '2px solid #10b981', borderRadius: 12, padding: '1.25rem', background: '#ecfdf5' }}>
-                <span style={{ fontSize: '0.85rem', color: '#065f46', fontWeight: 700 }}>Pendapatan Bersih (Net Revenue)</span>
-                <strong style={{ display: 'block', fontSize: '1.8rem', color: '#065f46', margin: '0.25rem 0' }}>
-                  {formatIDR(financialData.netRevenue)}
-                </strong>
-                <small style={{ color: '#047857' }}>Total bersih kas operasional RAILHUB</small>
-              </div>
-            </div>
-
-            {/* Category Filter */}
-            <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1rem' }}>
-              {['all', 'ticket', 'food', 'refund'].map(cat => (
-                <button
-                  key={cat}
-                  type="button"
-                  className={`rh-btn rh-btn-sm ${financialCategoryFilter === cat ? 'rh-btn-primary' : 'rh-btn-ghost'}`}
-                  onClick={() => setFinancialCategoryFilter(cat)}
-                >
-                  {cat === 'all' && 'Semua Transaksi'}
-                  {cat === 'ticket' && 'Hanya Tiket Kereta'}
-                  {cat === 'food' && 'Hanya Restorasi Onboard'}
-                  {cat === 'refund' && 'Hanya Refund Pembatalan'}
-                </button>
-              ))}
-            </div>
-
-            {/* Transactions Table */}
-            <div style={{ overflowX: 'auto' }}>
-              <table style={{ width: '100%', minWidth: 800, borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.88rem' }}>
-                <thead>
-                  <tr style={{ borderBottom: '2px solid var(--rh-border)', color: 'var(--rh-text-2)', fontSize: '0.8rem', textTransform: 'uppercase' }}>
-                    <th style={{ padding: '0.65rem 0.5rem' }}>Tanggal &amp; Waktu</th>
-                    <th style={{ padding: '0.65rem 0.5rem' }}>Kategori</th>
-                    <th style={{ padding: '0.65rem 0.5rem' }}>Kode Referensi</th>
-                    <th style={{ padding: '0.65rem 0.5rem' }}>Keterangan / Rute</th>
-                    <th style={{ padding: '0.65rem 0.5rem' }}>Metode</th>
-                    <th style={{ padding: '0.65rem 0.5rem', textAlign: 'right' }}>Jumlah (IDR)</th>
-                    <th style={{ padding: '0.65rem 0.5rem', textAlign: 'center' }}>Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {financialData.transactions
-                    .filter(t => financialCategoryFilter === 'all' || t.type === financialCategoryFilter)
-                    .map(tx => (
-                      <tr key={tx.id + tx.date} style={{ borderBottom: '1px solid var(--rh-border)' }}>
-                        <td style={{ padding: '0.75rem 0.5rem', whiteSpace: 'nowrap' }}>
-                          {formatDate(tx.date)} {formatTime(tx.date)}
-                        </td>
-                        <td style={{ padding: '0.75rem 0.5rem' }}>
-                          <span className={`rh-badge ${tx.type === 'ticket' ? 'rh-badge-primary' : tx.type === 'food' ? 'rh-badge-success' : 'rh-badge-danger'}`}>
-                            {tx.typeLabel}
-                          </span>
-                        </td>
-                        <td style={{ padding: '0.75rem 0.5rem' }}>
-                          <code>{tx.code}</code>
-                        </td>
-                        <td style={{ padding: '0.75rem 0.5rem' }}>{tx.description}</td>
-                        <td style={{ padding: '0.75rem 0.5rem' }}>{tx.method}</td>
-                        <td style={{ padding: '0.75rem 0.5rem', textAlign: 'right', fontWeight: 700, color: tx.type === 'refund' ? '#dc2626' : '#059669' }}>
-                          {tx.type === 'refund' ? '-' : '+'} {formatIDR(tx.amount)}
-                        </td>
-                        <td style={{ padding: '0.75rem 0.5rem', textAlign: 'center' }}>
-                          <StatusBadge status={tx.status} label={tx.statusLabel} />
+              {/* Transactions Table */}
+              <AdminTableRegion label="Tabel transaksi keuangan">
+                <table className="rh-admin-table" style={{ minWidth: 780 }}>
+                  <thead>
+                    <tr>
+                      <th>Waktu</th>
+                      <th>Kategori</th>
+                      <th>Kode Referensi</th>
+                      <th>Keterangan / Rute</th>
+                      <th>Metode</th>
+                      <th style={{ textAlign: 'right' }}>Jumlah (IDR)</th>
+                      <th style={{ textAlign: 'center' }}>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {financialLoading ? (
+                      <tr>
+                        <td colSpan={7} style={{ padding: '2.25rem', textAlign: 'center', color: '#64748b' }}>
+                          <RefreshCw size={20} className="rh-spin" style={{ margin: '0 auto 0.45rem', display: 'block' }} />
+                          Memuat data transaksi keuangan...
                         </td>
                       </tr>
-                    ))}
-                </tbody>
-              </table>
-            </div>
-          </section>
-        )}
+                    ) : financePagination.pageItems.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} style={{ padding: '2.25rem', textAlign: 'center', color: '#64748b' }}>
+                          Tidak ada transaksi yang cocok dengan filter saat ini.
+                        </td>
+                      </tr>
+                    ) : (
+                      financePagination.pageItems.map(tx => (
+                        <tr key={`${tx.type}-${tx.id}-${tx.date}`}>
+                          <td style={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
+                            <strong style={{ display: 'block', fontSize: '0.82rem' }}>{formatDate(tx.date)}</strong>
+                            <small style={{ color: '#64748b', fontSize: '0.74rem' }}>{formatTime(tx.date)} WIB</small>
+                          </td>
+                          <td>
+                            <span className={`rh-badge ${tx.type === 'ticket' ? 'rh-badge-primary' : tx.type === 'food' ? 'rh-badge-success' : 'rh-badge-danger'}`}>
+                              {tx.typeLabel}
+                            </span>
+                          </td>
+                          <td>
+                            <code style={{ fontWeight: 700, color: '#0f172a' }}>{tx.code}</code>
+                          </td>
+                          <td style={{ maxWidth: 320 }}>{tx.description}</td>
+                          <td style={{ whiteSpace: 'nowrap', color: '#475569' }}>{tx.method}</td>
+                          <td style={{ textAlign: 'right', fontWeight: 700, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums', color: tx.type === 'refund' ? '#dc2626' : '#059669' }}>
+                            {tx.type === 'refund' ? '-' : '+'} {formatIDR(tx.amount)}
+                          </td>
+                          <td style={{ textAlign: 'center' }}>
+                            <StatusBadge status={tx.status} label={tx.statusLabel} />
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </AdminTableRegion>
+
+              <AdminPagination
+                currentPage={financePagination.currentPage}
+                totalPages={financePagination.totalPages}
+                totalItems={financePagination.totalItems}
+                pageSize={financePagination.pageSize}
+                startIndex={financePagination.startIndex}
+                endIndex={financePagination.endIndex}
+                onPageChange={financePagination.setPage}
+                onPageSizeChange={financePagination.setPageSize}
+                itemLabel="transaksi"
+              />
+            </section>
+          )
+        })()}
 
         {/* ══════════════════════════════════════════════════════════════════════════
             TAB 7: MANAJEMEN STASIUN (STATIONS)
         ══════════════════════════════════════════════════════════════════════════ */}
-        {activeTab === 'stations' && (
-          <section className="rh-card" style={{ padding: '1.5rem' }}>
-            <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', marginBottom: '1.25rem' }}>
-              <div>
-                <h2 className="rh-h3" style={{ margin: 0 }}>Stasiun Kereta Api ({stations.length})</h2>
-                <p style={{ margin: '0.2rem 0 0', color: 'var(--rh-text-2)', fontSize: '0.88rem' }}>
-                  Daftar simpul stasiun aktif di Pulau Jawa beserta form pendaftaran stasiun baru.
-                </p>
-              </div>
-            </div>
-
-            {/* Add Station Form */}
-            <form onSubmit={handleAddStation} style={{ background: 'var(--rh-surface)', border: '1px solid var(--rh-border)', borderRadius: 12, padding: '1.25rem', marginBottom: '1.5rem' }}>
-              <strong style={{ display: 'block', fontSize: '0.95rem', marginBottom: '0.75rem' }}>Daftarkan Stasiun Baru</strong>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.75rem', alignItems: 'end' }}>
-                <label className="rh-input-group" style={{ margin: 0 }}>
-                  <span className="rh-label-text">Kode Singkatan</span>
-                  <input type="text" className="rh-input" placeholder="e.g. GMR, BD" maxLength={6} value={newStationCode} onChange={e => setNewStationCode(e.target.value)} required />
-                </label>
-                <label className="rh-input-group" style={{ margin: 0 }}>
-                  <span className="rh-label-text">Nama Stasiun</span>
-                  <input type="text" className="rh-input" placeholder="e.g. Gambir" value={newStationName} onChange={e => setNewStationName(e.target.value)} required />
-                </label>
-                <label className="rh-input-group" style={{ margin: 0 }}>
-                  <span className="rh-label-text">Kota / Kabupaten</span>
-                  <input type="text" className="rh-input" placeholder="e.g. JAKARTA PUSAT" value={newStationCity} onChange={e => setNewStationCity(e.target.value)} required />
-                </label>
-                <label className="rh-input-group" style={{ margin: 0 }}>
-                  <span className="rh-label-text">Provinsi</span>
-                  <select className="rh-input" value={newStationProvince} onChange={e => setNewStationProvince(e.target.value)}>
-                    <option value="DKI Jakarta">DKI Jakarta</option>
-                    <option value="Jawa Barat">Jawa Barat</option>
-                    <option value="Jawa Tengah">Jawa Tengah</option>
-                    <option value="DI Yogyakarta">DI Yogyakarta</option>
-                    <option value="Jawa Timur">Jawa Timur</option>
-                    <option value="Banten">Banten</option>
-                  </select>
-                </label>
-                <button type="submit" className="rh-btn rh-btn-primary" disabled={addingStation} style={{ minHeight: 44 }}>
-                  {addingStation ? <RefreshCw size={16} className="rh-spin" /> : 'Tambah Stasiun'}
+        {activeTab === 'stations' && (() => {
+          const stationFilterCount = (stationSearch.trim() ? 1 : 0) + (stationProvinceFilter !== 'all' ? 1 : 0)
+          return (
+            <section className="rh-card" style={{ padding: '1.35rem' }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', marginBottom: '1rem' }}>
+                <div>
+                  <h2 className="rh-h4" style={{ margin: 0 }}>Stasiun Kereta Api ({filteredStations.length})</h2>
+                  <small style={{ color: '#64748b' }}>Daftar simpul stasiun aktif di Pulau Jawa</small>
+                </div>
+                <button
+                  type="button"
+                  className="rh-btn rh-btn-primary rh-btn-sm"
+                  onClick={() => setStationModalOpen(true)}
+                >
+                  <Plus size={14} /> Tambah Stasiun
                 </button>
               </div>
-            </form>
 
-            {/* Stations Filter & Table */}
-            <div style={{ display: 'flex', gap: '0.75rem', marginBottom: '1rem', flexWrap: 'wrap' }}>
-              <input
-                type="text"
-                className="rh-input"
-                placeholder="Cari stasiun atau kota..."
-                value={stationSearch}
-                onChange={e => setStationSearch(e.target.value)}
-                style={{ maxWidth: 300 }}
-              />
-              <select className="rh-input" style={{ maxWidth: 200 }} value={stationProvinceFilter} onChange={e => setStationProvinceFilter(e.target.value)}>
-                <option value="all">Semua Provinsi</option>
-                <option value="DKI Jakarta">DKI Jakarta</option>
-                <option value="Jawa Barat">Jawa Barat</option>
-                <option value="Jawa Tengah">Jawa Tengah</option>
-                <option value="DI Yogyakarta">DI Yogyakarta</option>
-                <option value="Jawa Timur">Jawa Timur</option>
-                <option value="Banten">Banten</option>
-              </select>
-            </div>
+              <AdminFilterBar
+                searchValue={stationSearch}
+                onSearchChange={(val) => { setStationSearch(val); stationsPagination.setPage(1) }}
+                searchPlaceholder="Cari kode, nama stasiun, atau kota..."
+                searchLabel="Cari stasiun kereta api"
+                activeFilterCount={stationFilterCount}
+                onReset={() => { setStationSearch(''); setStationProvinceFilter('all'); stationsPagination.setPage(1) }}
+                resultText={`${filteredStations.length} stasiun`}
+              >
+                <select
+                  className="rh-admin-compact-select"
+                  aria-label="Filter provinsi stasiun"
+                  value={stationProvinceFilter}
+                  onChange={e => { setStationProvinceFilter(e.target.value); stationsPagination.setPage(1) }}
+                >
+                  <option value="all">Semua Provinsi</option>
+                  <option value="DKI Jakarta">DKI Jakarta</option>
+                  <option value="Jawa Barat">Jawa Barat</option>
+                  <option value="Jawa Tengah">Jawa Tengah</option>
+                  <option value="DI Yogyakarta">DI Yogyakarta</option>
+                  <option value="Jawa Timur">Jawa Timur</option>
+                  <option value="Banten">Banten</option>
+                </select>
+              </AdminFilterBar>
 
-            <div style={{ overflowX: 'auto' }}>
-              <table style={{ width: '100%', minWidth: 600, borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.88rem' }}>
-                <thead>
-                  <tr style={{ borderBottom: '2px solid var(--rh-border)', color: 'var(--rh-text-2)', fontSize: '0.8rem', textTransform: 'uppercase' }}>
-                    <th style={{ padding: '0.65rem 0.5rem' }}>Kode</th>
-                    <th style={{ padding: '0.65rem 0.5rem' }}>Nama Stasiun</th>
-                    <th style={{ padding: '0.65rem 0.5rem' }}>Kota</th>
-                    <th style={{ padding: '0.65rem 0.5rem' }}>Provinsi</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredStations.map(st => (
-                    <tr key={st.id} style={{ borderBottom: '1px solid var(--rh-border)' }}>
-                      <td style={{ padding: '0.65rem 0.5rem' }}><strong style={{ color: 'var(--rh-primary)' }}>{st.code}</strong></td>
-                      <td style={{ padding: '0.65rem 0.5rem' }}><strong>{st.name}</strong></td>
-                      <td style={{ padding: '0.65rem 0.5rem' }}>{st.city}</td>
-                      <td style={{ padding: '0.65rem 0.5rem' }}>{st.province}</td>
+              <AdminTableRegion label="Tabel stasiun kereta api">
+                <table className="rh-admin-table" style={{ minWidth: 560 }}>
+                  <thead>
+                    <tr>
+                      <th>Kode</th>
+                      <th>Nama Stasiun</th>
+                      <th>Kota</th>
+                      <th>Provinsi</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </section>
-        )}
+                  </thead>
+                  <tbody>
+                    {stationsPagination.pageItems.length === 0 ? (
+                      <tr>
+                        <td colSpan={4} style={{ padding: '2.25rem', textAlign: 'center', color: '#64748b' }}>
+                          Tidak ada stasiun yang cocok dengan filter.
+                        </td>
+                      </tr>
+                    ) : (
+                      stationsPagination.pageItems.map(st => (
+                        <tr key={st.id}>
+                          <td><strong style={{ color: 'var(--rh-primary)' }}>{st.code}</strong></td>
+                          <td><strong>{st.name}</strong></td>
+                          <td>{st.city}</td>
+                          <td>{st.province}</td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </AdminTableRegion>
+
+              <AdminPagination
+                currentPage={stationsPagination.currentPage}
+                totalPages={stationsPagination.totalPages}
+                totalItems={stationsPagination.totalItems}
+                pageSize={stationsPagination.pageSize}
+                startIndex={stationsPagination.startIndex}
+                endIndex={stationsPagination.endIndex}
+                onPageChange={stationsPagination.setPage}
+                onPageSizeChange={stationsPagination.setPageSize}
+                itemLabel="stasiun"
+              />
+            </section>
+          )
+        })()}
 
         {/* ══════════════════════════════════════════════════════════════════════════
             TAB 8: FORMASI KURSI (SEATS)
@@ -2826,16 +3281,25 @@ function AdminDashboardContent() {
         {/* ══════════════════════════════════════════════════════════════════════════
             TAB 9: DATA PEMESANAN (BOOKINGS)
         ══════════════════════════════════════════════════════════════════════════ */}
-        {activeTab === 'bookings' && (
-          <section className="rh-card" style={{ padding: '1.5rem' }}>
-            <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', marginBottom: '1.25rem' }}>
-              <div>
-                <h2 className="rh-h3" style={{ margin: 0 }}>Data Pemesanan Tiket ({bookings.length})</h2>
-                <p style={{ margin: '0.2rem 0 0', color: 'var(--rh-text-2)', fontSize: '0.88rem' }}>
-                  Monitoring status pembayaran dan rincian transaksi tiket seluruh penumpang.
-                </p>
-              </div>
-              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+        {activeTab === 'bookings' && (() => {
+          const bookingFilterCount =
+            (bookingSearch.trim() ? 1 : 0)
+            + (bookingStatusFilter !== 'all' ? 1 : 0)
+            + (bookingDateFrom || bookingDateTo ? 1 : 0)
+          const resetBookingFilters = () => {
+            setBookingSearch('')
+            setBookingStatusFilter('all')
+            setBookingDateFrom('')
+            setBookingDateTo('')
+            bookingsPagination.setPage(1)
+          }
+          return (
+            <section className="rh-card" style={{ padding: '1.35rem' }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', marginBottom: '1rem' }}>
+                <div>
+                  <h2 className="rh-h4" style={{ margin: 0 }}>Data Pemesanan Tiket ({filteredBookings.length})</h2>
+                  <small style={{ color: '#64748b' }}>Status pembayaran dan rincian reservasi penumpang</small>
+                </div>
                 <button
                   type="button"
                   className="rh-btn rh-btn-sm rh-btn-secondary"
@@ -2843,80 +3307,132 @@ function AdminDashboardContent() {
                 >
                   <Download size={14} /> Unduh Excel
                 </button>
-                <input
-                  type="text"
-                  className="rh-input"
-                  placeholder="Cari kode booking, nama, email..."
-                  value={bookingSearch}
-                  onChange={e => setBookingSearch(e.target.value)}
-                  style={{ maxWidth: 280 }}
-                />
-                <select className="rh-input" style={{ maxWidth: 180 }} value={bookingStatusFilter} onChange={e => setBookingStatusFilter(e.target.value)}>
+              </div>
+
+              <AdminFilterBar
+                searchValue={bookingSearch}
+                onSearchChange={(val) => { setBookingSearch(val); bookingsPagination.setPage(1) }}
+                searchPlaceholder="Cari kode booking, nama pemesan, kereta, atau rute..."
+                searchLabel="Cari data pemesanan"
+                activeFilterCount={bookingFilterCount}
+                onReset={resetBookingFilters}
+                resultText={`${filteredBookings.length} booking`}
+                advancedLabel="Filter Tanggal Berangkat"
+                advancedActiveCount={bookingDateFrom || bookingDateTo ? 1 : 0}
+                advancedFilters={
+                  <>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.78rem', color: '#475569' }}>
+                      <span>Dari</span>
+                      <input
+                        type="date"
+                        className="rh-admin-compact-date"
+                        value={bookingDateFrom}
+                        onChange={(e) => { setBookingDateFrom(e.target.value); bookingsPagination.setPage(1) }}
+                      />
+                    </label>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.78rem', color: '#475569' }}>
+                      <span>Sampai</span>
+                      <input
+                        type="date"
+                        className="rh-admin-compact-date"
+                        value={bookingDateTo}
+                        onChange={(e) => { setBookingDateTo(e.target.value); bookingsPagination.setPage(1) }}
+                      />
+                    </label>
+                  </>
+                }
+              >
+                <select
+                  className="rh-admin-compact-select"
+                  aria-label="Filter status pemesanan"
+                  value={bookingStatusFilter}
+                  onChange={e => { setBookingStatusFilter(e.target.value); bookingsPagination.setPage(1) }}
+                >
                   <option value="all">Semua Status</option>
                   <option value="paid">Terbayar</option>
                   <option value="pending">Menunggu</option>
                   <option value="cancelled">Dibatalkan</option>
+                  <option value="expired">Kedaluwarsa</option>
                   <option value="refunded">Dikembalikan</option>
                 </select>
-              </div>
-            </div>
+              </AdminFilterBar>
 
-            <div style={{ overflowX: 'auto' }}>
-              <table style={{ width: '100%', minWidth: 800, borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.88rem' }}>
-                <thead>
-                  <tr style={{ borderBottom: '2px solid var(--rh-border)', color: 'var(--rh-text-2)', fontSize: '0.8rem', textTransform: 'uppercase' }}>
-                    <th style={{ padding: '0.65rem 0.5rem' }}>Kode Booking</th>
-                    <th style={{ padding: '0.65rem 0.5rem' }}>Pemesan</th>
-                    <th style={{ padding: '0.65rem 0.5rem' }}>Kereta Api &amp; Rute</th>
-                    <th style={{ padding: '0.65rem 0.5rem' }}>Tanggal Berangkat</th>
-                    <th style={{ padding: '0.65rem 0.5rem' }}>Total Tagihan</th>
-                    <th style={{ padding: '0.65rem 0.5rem' }}>Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredBookings.map(b => (
-                    <tr key={b.id} style={{ borderBottom: '1px solid var(--rh-border)' }}>
-                      <td style={{ padding: '0.75rem 0.5rem' }}>
-                        <code style={{ fontWeight: 700, color: 'var(--rh-primary)' }}>{b.booking_code}</code>
-                      </td>
-                      <td style={{ padding: '0.75rem 0.5rem' }}>
-                        <strong>{b.profiles?.full_name || 'Penumpang'}</strong>
-                        <small style={{ display: 'block', color: 'var(--rh-text-2)' }}>{b.profiles?.email}</small>
-                      </td>
-                      <td style={{ padding: '0.75rem 0.5rem' }}>
-                        <strong>{b.schedules?.trains?.name}</strong>
-                        <small style={{ display: 'block', color: 'var(--rh-text-2)' }}>{b.schedules?.routes?.name}</small>
-                      </td>
-                      <td style={{ padding: '0.75rem 0.5rem', whiteSpace: 'nowrap' }}>
-                        {formatDate(b.schedules?.departure_time)}
-                      </td>
-                      <td style={{ padding: '0.75rem 0.5rem', fontWeight: 700 }}>
-                        {formatIDR(b.total_amount)}
-                      </td>
-                      <td style={{ padding: '0.75rem 0.5rem' }}>
-                        <StatusBadge status={b.status} label={bookingStatusLabels[b.status]} />
-                      </td>
+              <AdminTableRegion label="Tabel data pemesanan tiket">
+                <table className="rh-admin-table" style={{ minWidth: 760 }}>
+                  <thead>
+                    <tr>
+                      <th>Kode Booking</th>
+                      <th>Pemesan</th>
+                      <th>Kereta Api &amp; Rute</th>
+                      <th>Berangkat</th>
+                      <th style={{ textAlign: 'right' }}>Total Tagihan</th>
+                      <th style={{ textAlign: 'center' }}>Status</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </section>
-        )}
+                  </thead>
+                  <tbody>
+                    {bookingsPagination.pageItems.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} style={{ padding: '2.25rem', textAlign: 'center', color: '#64748b' }}>
+                          Tidak ada data pemesanan yang cocok dengan filter.
+                        </td>
+                      </tr>
+                    ) : (
+                      bookingsPagination.pageItems.map(b => (
+                        <tr key={b.id}>
+                          <td>
+                            <code style={{ fontWeight: 700, color: 'var(--rh-primary)' }}>{b.booking_code}</code>
+                          </td>
+                          <td>
+                            <strong>{b.profiles?.full_name || 'Penumpang'}</strong>
+                            <small style={{ display: 'block', color: '#64748b', fontSize: '0.76rem' }}>{b.profiles?.email}</small>
+                          </td>
+                          <td>
+                            <strong>{b.schedules?.trains?.name}</strong>
+                            <small style={{ display: 'block', color: '#64748b', fontSize: '0.76rem' }}>{b.schedules?.routes?.name}</small>
+                          </td>
+                          <td style={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
+                            {formatDate(b.schedules?.departure_time)}
+                          </td>
+                          <td style={{ textAlign: 'right', fontWeight: 700, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+                            {formatIDR(b.total_amount)}
+                          </td>
+                          <td style={{ textAlign: 'center' }}>
+                            <StatusBadge status={b.status} label={bookingStatusLabels[b.status]} />
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </AdminTableRegion>
+
+              <AdminPagination
+                currentPage={bookingsPagination.currentPage}
+                totalPages={bookingsPagination.totalPages}
+                totalItems={bookingsPagination.totalItems}
+                pageSize={bookingsPagination.pageSize}
+                startIndex={bookingsPagination.startIndex}
+                endIndex={bookingsPagination.endIndex}
+                onPageChange={bookingsPagination.setPage}
+                onPageSizeChange={bookingsPagination.setPageSize}
+                itemLabel="booking"
+              />
+            </section>
+          )
+        })()}
 
         {/* ══════════════════════════════════════════════════════════════════════════
             TAB 10: AKUN PENGGUNA (USERS)
         ══════════════════════════════════════════════════════════════════════════ */}
-        {activeTab === 'users' && (
-          <section className="rh-card" style={{ padding: '1.5rem' }}>
-            <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', marginBottom: '1.25rem' }}>
-              <div>
-                <h2 className="rh-h3" style={{ margin: 0 }}>Data Akun Pengguna ({usersList.length})</h2>
-                <p style={{ margin: '0.2rem 0 0', color: 'var(--rh-text-2)', fontSize: '0.88rem' }}>
-                  Daftar seluruh profil penumpang, staf operasional, kondektur, dan administrator.
-                </p>
-              </div>
-              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
+        {activeTab === 'users' && (() => {
+          const userFilterCount = (userSearch.trim() ? 1 : 0) + (userRoleFilter !== 'all' ? 1 : 0)
+          return (
+            <section className="rh-card" style={{ padding: '1.35rem' }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', marginBottom: '1rem' }}>
+                <div>
+                  <h2 className="rh-h4" style={{ margin: 0 }}>Data Akun Pengguna ({filteredUsers.length})</h2>
+                  <small style={{ color: '#64748b' }}>Profil penumpang, kondektur, petugas gerbang, dan administrator</small>
+                </div>
                 <button
                   type="button"
                   className="rh-btn rh-btn-sm rh-btn-secondary"
@@ -2924,49 +3440,83 @@ function AdminDashboardContent() {
                 >
                   <Download size={14} /> Unduh Excel
                 </button>
-                <input
-                  type="text"
-                  className="rh-input"
-                  placeholder="Cari nama, email, nomor HP..."
-                  value={userSearch}
-                  onChange={e => setUserSearch(e.target.value)}
-                  style={{ maxWidth: 300 }}
-                />
               </div>
-            </div>
 
-            <div style={{ overflowX: 'auto' }}>
-              <table style={{ width: '100%', minWidth: 700, borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.88rem' }}>
-                <thead>
-                  <tr style={{ borderBottom: '2px solid var(--rh-border)', color: 'var(--rh-text-2)', fontSize: '0.8rem', textTransform: 'uppercase' }}>
-                    <th style={{ padding: '0.65rem 0.5rem' }}>Nama Pengguna</th>
-                    <th style={{ padding: '0.65rem 0.5rem' }}>Email Akun</th>
-                    <th style={{ padding: '0.65rem 0.5rem' }}>Peran Sistem</th>
-                    <th style={{ padding: '0.65rem 0.5rem' }}>Telepon</th>
-                    <th style={{ padding: '0.65rem 0.5rem' }}>Terdaftar</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredUsers.map(u => {
-                    return (
-                      <tr key={u.id} style={{ borderBottom: '1px solid var(--rh-border)' }}>
-                        <td style={{ padding: '0.75rem 0.5rem' }}><strong>{u.full_name || 'Pengguna'}</strong></td>
-                        <td style={{ padding: '0.75rem 0.5rem' }}><code>{u.email}</code></td>
-                        <td style={{ padding: '0.75rem 0.5rem' }}>
-                          <span className={`rh-badge ${u.role === 'admin' ? 'rh-badge-danger' : u.role === 'conductor' || u.staff_type ? 'rh-badge-warning' : 'rh-badge-primary'}`}>
-                            {u.role === 'admin' ? 'Administrator' : u.staff_type === 'gate' ? 'Petugas Gerbang' : u.role === 'conductor' ? 'Kondektur KA' : 'Penumpang'}
-                          </span>
+              <AdminFilterBar
+                searchValue={userSearch}
+                onSearchChange={(val) => { setUserSearch(val); usersPagination.setPage(1) }}
+                searchPlaceholder="Cari nama, email, atau nomor HP..."
+                searchLabel="Cari akun pengguna"
+                activeFilterCount={userFilterCount}
+                onReset={() => { setUserSearch(''); setUserRoleFilter('all'); usersPagination.setPage(1) }}
+                resultText={`${filteredUsers.length} akun`}
+              >
+                <AdminSegmentedFilter
+                  label="Filter peran pengguna"
+                  compact
+                  value={userRoleFilter}
+                  onChange={(val) => { setUserRoleFilter(val); usersPagination.setPage(1) }}
+                  options={[
+                    { value: 'all', label: 'Semua' },
+                    { value: 'passenger', label: 'Penumpang' },
+                    { value: 'conductor', label: 'Kondektur' },
+                    { value: 'gate', label: 'Gate' },
+                    { value: 'admin', label: 'Admin' },
+                  ]}
+                />
+              </AdminFilterBar>
+
+              <AdminTableRegion label="Tabel akun pengguna">
+                <table className="rh-admin-table" style={{ minWidth: 680 }}>
+                  <thead>
+                    <tr>
+                      <th>Nama Pengguna</th>
+                      <th>Email Akun</th>
+                      <th>Peran Sistem</th>
+                      <th>Telepon</th>
+                      <th>Terdaftar</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {usersPagination.pageItems.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} style={{ padding: '2.25rem', textAlign: 'center', color: '#64748b' }}>
+                          Tidak ada akun pengguna yang cocok dengan filter.
                         </td>
-                        <td style={{ padding: '0.75rem 0.5rem' }}>{u.phone_number || '-'}</td>
-                        <td style={{ padding: '0.75rem 0.5rem', whiteSpace: 'nowrap' }}>{formatDate(u.created_at)}</td>
                       </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </section>
-        )}
+                    ) : (
+                      usersPagination.pageItems.map(u => (
+                        <tr key={u.id}>
+                          <td><strong>{u.full_name || 'Pengguna'}</strong></td>
+                          <td><code>{u.email}</code></td>
+                          <td>
+                            <span className={`rh-badge ${u.role === 'admin' ? 'rh-badge-danger' : u.role === 'conductor' || u.staff_type ? 'rh-badge-warning' : 'rh-badge-primary'}`}>
+                              {u.role === 'admin' ? 'Administrator' : u.staff_type === 'gate' ? 'Petugas Gerbang' : u.role === 'conductor' ? 'Kondektur KA' : 'Penumpang'}
+                            </span>
+                          </td>
+                          <td style={{ fontVariantNumeric: 'tabular-nums' }}>{u.phone_number || '-'}</td>
+                          <td style={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>{formatDate(u.created_at)}</td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </AdminTableRegion>
+
+              <AdminPagination
+                currentPage={usersPagination.currentPage}
+                totalPages={usersPagination.totalPages}
+                totalItems={usersPagination.totalItems}
+                pageSize={usersPagination.pageSize}
+                startIndex={usersPagination.startIndex}
+                endIndex={usersPagination.endIndex}
+                onPageChange={usersPagination.setPage}
+                onPageSizeChange={usersPagination.setPageSize}
+                itemLabel="pengguna"
+              />
+            </section>
+          )
+        })()}
 
         {/* ══════════════════════════════════════════════════════════════════════════
             TAB 11: LAYANAN LAPORAN (REPORTS)
@@ -3088,55 +3638,69 @@ function AdminDashboardContent() {
                   </div>
 
                   {/* Passenger Table */}
-                  <h4 className="rh-h4" style={{ margin: '0 0 0.65rem' }}>Daftar Tiket &amp; Penumpang Terdaftar</h4>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', marginBottom: '0.65rem' }}>
+                    <h4 className="rh-h4" style={{ margin: 0 }}>
+                      Daftar Tiket &amp; Penumpang ({filteredManifest.length})
+                    </h4>
+                    {(manifestData.manifest?.length || 0) > 5 && (
+                      <input
+                        type="search"
+                        className="rh-admin-search-input"
+                        style={{ maxWidth: 260, paddingLeft: '0.75rem', paddingRight: '0.75rem' }}
+                        placeholder="Cari nama, kursi, kode booking..."
+                        aria-label="Cari penumpang pada manifest"
+                        value={manifestSearch}
+                        onChange={(e) => setManifestSearch(e.target.value)}
+                      />
+                    )}
+                  </div>
                   {manifestData.manifest?.length === 0 ? (
                     <div style={{ padding: '2rem', textAlign: 'center', background: '#f8fafc', borderRadius: 10, border: '1px solid #e2e8f0', color: 'var(--rh-text-2)' }}>
                       Belum ada kursi yang terpesan pada jadwal perjalanan ini. Kapasitas 100% tersedia.
                     </div>
+                  ) : filteredManifest.length === 0 ? (
+                    <div style={{ padding: '1.75rem', textAlign: 'center', background: '#f8fafc', borderRadius: 10, border: '1px solid #e2e8f0', color: '#64748b', fontSize: '0.85rem' }}>
+                      Tidak ada penumpang yang cocok dengan pencarian.
+                    </div>
                   ) : (
-                    <div style={{ overflowX: 'auto' }}>
-                      <table style={{ width: '100%', minWidth: 700, borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.85rem' }}>
+                    <AdminTableRegion label="Tabel daftar penumpang pada manifest">
+                      <table className="rh-admin-table" style={{ minWidth: 680 }}>
                         <thead>
-                          <tr style={{ borderBottom: '2px solid #e2e8f0', color: 'var(--rh-text-2)', fontSize: '0.78rem', textTransform: 'uppercase' }}>
-                            <th style={{ padding: '0.5rem' }}>No</th>
-                            <th style={{ padding: '0.5rem' }}>Nama Penumpang</th>
-                            <th style={{ padding: '0.5rem' }}>Gerbong &amp; Kursi</th>
-                            <th style={{ padding: '0.5rem' }}>Kode Booking</th>
-                            <th style={{ padding: '0.5rem' }}>Email Pemesan</th>
-                            <th style={{ padding: '0.5rem' }}>Status</th>
+                          <tr>
+                            <th>No</th>
+                            <th>Nama Penumpang</th>
+                            <th>Gerbong &amp; Kursi</th>
+                            <th>Kode Booking</th>
+                            <th>Email Pemesan</th>
+                            <th>Status</th>
                           </tr>
                         </thead>
                         <tbody>
-                          {manifestData.manifest.map((p, idx) => (
-                            <tr
-                              key={p.id}
-                              style={{
-                                borderBottom: '1px solid #f1f5f9',
-                              }}
-                            >
-                              <td style={{ padding: '0.65rem 0.5rem' }}>{idx + 1}</td>
-                              <td style={{ padding: '0.65rem 0.5rem' }}>
+                          {filteredManifest.map((p, idx) => (
+                            <tr key={p.id}>
+                              <td>{idx + 1}</td>
+                              <td>
                                 <strong>{p.passengerName}</strong>
-                                <small style={{ display: 'block', color: 'var(--rh-text-3)', fontSize: '0.72rem' }}>NIK: {p.idCardNumber}</small>
+                                <small style={{ display: 'block', color: '#64748b', fontSize: '0.72rem' }}>NIK: {p.idCardNumber}</small>
                               </td>
-                              <td style={{ padding: '0.65rem 0.5rem', whiteSpace: 'nowrap' }}>
+                              <td style={{ whiteSpace: 'nowrap' }}>
                                 <strong>Gerbong {p.carriageNumber}</strong> ({p.carriageClass}) · Kursi <strong>{p.seatNumber}</strong>
                               </td>
-                              <td style={{ padding: '0.65rem 0.5rem' }}>
+                              <td>
                                 <code>{p.bookingCode}</code>
                               </td>
-                              <td style={{ padding: '0.65rem 0.5rem' }}>
+                              <td>
                                 <span>{p.bookerName}</span>
-                                <small style={{ display: 'block', color: 'var(--rh-text-2)', fontSize: '0.72rem' }}>{p.bookerEmail}</small>
+                                <small style={{ display: 'block', color: '#64748b', fontSize: '0.72rem' }}>{p.bookerEmail}</small>
                               </td>
-                              <td style={{ padding: '0.65rem 0.5rem' }}>
+                              <td>
                                 <StatusBadge status={p.bookingStatus} />
                               </td>
                             </tr>
                           ))}
                         </tbody>
                       </table>
-                    </div>
+                    </AdminTableRegion>
                   )}
                 </div>
               ) : null}
@@ -3536,6 +4100,76 @@ function AdminDashboardContent() {
                   disabled={addingRoute}
                 >
                   {addingRoute ? <RefreshCw size={16} className="rh-spin" /> : 'Daftarkan Jalur Baru'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ══════════════════════════════════════════════════════════════════════════
+          MODAL: TAMBAH STASIUN BARU
+      ══════════════════════════════════════════════════════════════════════════ */}
+      {stationModalOpen && (
+        <div style={{ position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(15, 23, 42, 0.65)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem' }}>
+          <div style={{ background: '#fff', borderRadius: 16, width: '100%', maxWidth: 520, boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)', overflow: 'hidden' }}>
+            <div style={{ padding: '1.25rem 1.5rem', borderBottom: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div>
+                <h3 className="rh-h3" style={{ margin: 0 }}>Daftarkan Stasiun Baru</h3>
+                <small style={{ color: 'var(--rh-text-2)' }}>Tambahkan simpul stasiun aktif ke master data</small>
+              </div>
+              <button
+                type="button"
+                onClick={() => setStationModalOpen(false)}
+                aria-label="Tutup modal stasiun"
+                style={{ border: 'none', background: '#f1f5f9', color: '#64748b', width: 32, height: 32, borderRadius: 8, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <form onSubmit={handleAddStation} style={{ padding: '1.25rem 1.5rem' }}>
+              <div style={{ display: 'grid', gap: '0.85rem' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: '0.75rem' }}>
+                  <label className="rh-input-group" style={{ margin: 0 }}>
+                    <span className="rh-label-text">Kode Singkatan</span>
+                    <input type="text" className="rh-input" placeholder="e.g. GMR, BD" maxLength={6} value={newStationCode} onChange={e => setNewStationCode(e.target.value)} required />
+                  </label>
+                  <label className="rh-input-group" style={{ margin: 0 }}>
+                    <span className="rh-label-text">Nama Stasiun</span>
+                    <input type="text" className="rh-input" placeholder="e.g. Gambir" value={newStationName} onChange={e => setNewStationName(e.target.value)} required />
+                  </label>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                  <label className="rh-input-group" style={{ margin: 0 }}>
+                    <span className="rh-label-text">Kota / Kabupaten</span>
+                    <input type="text" className="rh-input" placeholder="e.g. JAKARTA PUSAT" value={newStationCity} onChange={e => setNewStationCity(e.target.value)} required />
+                  </label>
+                  <label className="rh-input-group" style={{ margin: 0 }}>
+                    <span className="rh-label-text">Provinsi</span>
+                    <select className="rh-input" value={newStationProvince} onChange={e => setNewStationProvince(e.target.value)}>
+                      <option value="DKI Jakarta">DKI Jakarta</option>
+                      <option value="Jawa Barat">Jawa Barat</option>
+                      <option value="Jawa Tengah">Jawa Tengah</option>
+                      <option value="DI Yogyakarta">DI Yogyakarta</option>
+                      <option value="Jawa Timur">Jawa Timur</option>
+                      <option value="Banten">Banten</option>
+                    </select>
+                  </label>
+                </div>
+              </div>
+
+              <div style={{ marginTop: '1.5rem', display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
+                <button
+                  type="button"
+                  className="rh-btn rh-btn-secondary"
+                  onClick={() => setStationModalOpen(false)}
+                >
+                  Batal
+                </button>
+                <button type="submit" className="rh-btn rh-btn-primary" disabled={addingStation}>
+                  {addingStation ? <RefreshCw size={16} className="rh-spin" /> : 'Simpan Stasiun'}
                 </button>
               </div>
             </form>

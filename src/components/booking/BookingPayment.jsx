@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import QRCode from 'qrcode'
@@ -62,6 +62,7 @@ export default function BookingPayment({ bookingId }) {
   const [rescheduleLoading, setRescheduleLoading] = useState(false)
   const [error, setError] = useState('')
   const [processing, setProcessing] = useState(false)
+  const processingRef = useRef(false)
   const [selectedPaymentMethod, setSelectedPaymentMethod] = useState('qr_payment')
   const [selectedWallet, setSelectedWallet] = useState('gopay')
   const [selectedBank, setSelectedBank] = useState('bca')
@@ -158,7 +159,7 @@ export default function BookingPayment({ bookingId }) {
   }, [tickets])
 
   async function confirmPayment() {
-    if (!booking || !payment || processing) return
+    if (!booking || !payment || processing || processingRef.current) return
     if (booking.status !== 'pending' || payment.status !== 'pending') {
       toast.error('Booking ini tidak lagi menunggu pembayaran.')
       return
@@ -169,6 +170,7 @@ export default function BookingPayment({ bookingId }) {
       return
     }
 
+    processingRef.current = true
     setProcessing(true)
 
     const supabase = createClient()
@@ -177,6 +179,7 @@ export default function BookingPayment({ bookingId }) {
       p_payment_method: selectedPaymentMethod,
     })
     if (methodError) {
+      processingRef.current = false
       setProcessing(false)
       if (methodError.message.includes('Only your active pending bookings can select a payment method')) {
         setNow(Date.now())
@@ -191,6 +194,7 @@ export default function BookingPayment({ bookingId }) {
       p_booking_id: booking.id,
     })
     if (paymentError) {
+      processingRef.current = false
       setProcessing(false)
       toast.error(`Pembayaran simulasi gagal: ${paymentError.message}`)
       return
@@ -206,6 +210,7 @@ export default function BookingPayment({ bookingId }) {
     }
     setBooking(prev => prev ? ({ ...prev, status: 'paid' }) : null)
     setPayment(prev => prev ? ({ ...prev, status: 'confirmed', confirmed_at: new Date().toISOString() }) : null)
+    processingRef.current = false
     setProcessing(false)
     router.push('/dashboard/passenger?tab=tickets')
   }
@@ -295,11 +300,13 @@ export default function BookingPayment({ bookingId }) {
     setRescheduleOpen(true)
   }
 
-  async function chooseRescheduleSchedule(scheduleId) {
+  const chooseRescheduleSchedule = useCallback(async (scheduleId, { preserveSelection = false } = {}) => {
     setSelectedScheduleId(scheduleId)
-    setRescheduleJourney(null)
-    setRescheduleSeats({})
-    if (!scheduleId) return
+    if (!preserveSelection) {
+      setRescheduleJourney(null)
+      setRescheduleSeats({})
+    }
+    if (!scheduleId) return null
 
     setRescheduleLoading(true)
     const { data, error: scheduleError } = await createClient().rpc('get_schedule_booking_data', {
@@ -308,15 +315,62 @@ export default function BookingPayment({ bookingId }) {
     setRescheduleLoading(false)
     if (scheduleError) {
       toast.error(`Kursi jadwal pengganti gagal dimuat: ${scheduleError.message}`)
-      return
+      return null
     }
     setRescheduleJourney(data)
-  }
+
+    if (preserveSelection && data?.seats) {
+      const availableSet = new Set(data.seats.filter(s => s.is_available).map(s => s.id))
+      setRescheduleSeats(prev => {
+        let removedAny = false
+        const next = {}
+        for (const [passengerId, seatId] of Object.entries(prev)) {
+          if (availableSet.has(seatId)) {
+            next[passengerId] = seatId
+          } else if (seatId) {
+            removedAny = true
+          }
+        }
+        if (removedAny) {
+          toast.error('Sebagian kursi yang dipilih baru saja dipesan penumpang lain. Silakan pilih kursi pengganti.')
+        }
+        return next
+      })
+    }
+    return data
+  }, [])
+
+  // Keep reschedule seat availability synced in realtime while choosing seats
+  useEffect(() => {
+    if (!rescheduleOpen || !selectedScheduleId) return undefined
+    const supabase = createClient()
+    let debounceTimer = null
+    const triggerRefresh = () => {
+      if (debounceTimer) window.clearTimeout(debounceTimer)
+      debounceTimer = window.setTimeout(() => {
+        chooseRescheduleSchedule(selectedScheduleId, { preserveSelection: true })
+      }, 250)
+    }
+
+    const channel = supabase
+      .channel(`reschedule-seats-${selectedScheduleId}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'booking_seats', filter: `schedule_id=eq.${selectedScheduleId}` },
+        triggerRefresh
+      )
+      .subscribe()
+
+    return () => {
+      if (debounceTimer) window.clearTimeout(debounceTimer)
+      supabase.removeChannel(channel)
+    }
+  }, [rescheduleOpen, selectedScheduleId, chooseRescheduleSchedule])
 
   async function submitReschedule() {
     const selectedSeatIds = tickets.map(ticket => rescheduleSeats[ticket.passenger_id])
     if (!booking || !selectedScheduleId || selectedSeatIds.some(seatId => !seatId)
-      || new Set(selectedSeatIds).size !== tickets.length || processing) {
+      || new Set(selectedSeatIds).size !== tickets.length || processing || processingRef.current) {
       toast.error('Pilih satu kursi berbeda untuk setiap penumpang.')
       return
     }
@@ -331,18 +385,30 @@ export default function BookingPayment({ bookingId }) {
     })
     if (!ok) return
 
+    processingRef.current = true
     setProcessing(true)
     const { data, error: rescheduleError } = await createClient().rpc('reschedule_own_paid_booking', {
       p_booking_id: booking.id,
       p_schedule_id: selectedScheduleId,
       p_seat_ids: selectedSeatIds,
     })
+    processingRef.current = false
     setProcessing(false)
     if (rescheduleError) {
+      const rawMsg = rescheduleError.message || ''
+      const isSeatCollision =
+        rawMsg.includes('ERR_SEAT_ALREADY_BOOKED')
+        || /baru\s+saja\s+dipesan|diterbitkan\s+tiketnya|already\s+booked|unique|duplicate/i.test(rawMsg)
+        || rescheduleError.code === '23505'
+
       if (rescheduleError.message?.includes('schema cache') || rescheduleError.code === 'PGRST202') {
         toast.error('Fitur reschedule memerlukan pembaruan fungsi database Supabase. Silakan jalankan migrasi SQL di panduan deployment.')
+      } else if (isSeatCollision) {
+        const cleaned = rawMsg.replace(/^ERR_SEAT_ALREADY_BOOKED:\s*/i, '').trim()
+        toast.error(cleaned || 'Kursi yang dipilih baru saja dipesan penumpang lain. Daftar kursi telah diperbarui.')
+        await chooseRescheduleSchedule(selectedScheduleId, { preserveSelection: true })
       } else {
-        toast.error(`Reschedule gagal: ${rescheduleError.message}`)
+        toast.error(`Reschedule gagal: ${rawMsg}`)
       }
       return
     }
