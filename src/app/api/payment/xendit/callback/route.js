@@ -21,9 +21,9 @@ function getServiceClient() {
 }
 
 export async function POST(request) {
-  // 1. Verify callback token
+  // 1. Verify callback token (skip if unset or explicitly "none" for sandbox/simulation)
   const callbackToken = request.headers.get('x-callback-token')
-  if (XENDIT_CALLBACK_TOKEN && callbackToken !== XENDIT_CALLBACK_TOKEN) {
+  if (XENDIT_CALLBACK_TOKEN && XENDIT_CALLBACK_TOKEN !== 'none' && callbackToken !== XENDIT_CALLBACK_TOKEN) {
     console.warn('[Xendit callback] Invalid callback token')
     return NextResponse.json({ error: 'Unauthorized' }, { status: 403 })
   }
@@ -37,8 +37,8 @@ export async function POST(request) {
 
   const { external_id, status, id: xenditInvoiceId } = body
 
-  // 2. Only process PAID status
-  if (status !== 'PAID') {
+  // 2. Only process PAID or SETTLED status
+  if (status !== 'PAID' && status !== 'SETTLED') {
     console.info(`[Xendit callback] Status "${status}" for ${external_id} — skipped`)
     return NextResponse.json({ received: true, action: 'skipped' })
   }
@@ -71,10 +71,11 @@ export async function POST(request) {
     const scheduleId = payment?.bookings?.schedule_id
     if (scheduleId) {
       const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000'
-      fetch(`${appUrl}/api/staff/sync-assignment`, {
+      await fetch(`${appUrl}/api/staff/sync-assignment`, {
         method:  'POST',
         headers: { 'Content-Type': 'application/json' },
         body:    JSON.stringify({ scheduleId }),
+        signal:  AbortSignal.timeout(4000),
       }).catch(() => {})
     }
   } catch { /* non-fatal */ }

@@ -76,6 +76,13 @@ export async function POST(request) {
       return NextResponse.json({ paid: false, status: 'no_invoice' })
     }
 
+    if (!XENDIT_SECRET_KEY) {
+      return NextResponse.json(
+        { error: 'XENDIT_SECRET_KEY belum dikonfigurasi di environment variables.' },
+        { status: 503 }
+      )
+    }
+
     // 3. Query Xendit Invoice API by external_id
     const basicAuth = Buffer.from(`${XENDIT_SECRET_KEY}:`).toString('base64')
     const xenditRes = await fetch(

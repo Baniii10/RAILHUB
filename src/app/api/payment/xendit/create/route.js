@@ -75,6 +75,23 @@ export async function POST(request) {
       return NextResponse.json({ error: 'Waktu pembayaran telah habis. Buat booking baru.' }, { status: 410 })
     }
 
+    // 1b. Reuse existing Xendit invoice if already created for this pending booking
+    const serviceClient = getServiceClient()
+    const { data: existingPayment } = await serviceClient
+      .from('payments')
+      .select('gateway_order_id, payment_url, status')
+      .eq('booking_id', bookingId)
+      .maybeSingle()
+
+    if (existingPayment?.status === 'pending' && existingPayment?.gateway_order_id && existingPayment?.payment_url) {
+      return NextResponse.json({
+        invoiceUrl: existingPayment.payment_url,
+        invoiceId:  null,
+        externalId: existingPayment.gateway_order_id,
+        reused:     true,
+      })
+    }
+
     // 2. Load passengers
     const { data: seats } = await userClient
       .from('booking_seats')
@@ -157,7 +174,6 @@ export async function POST(request) {
     const invoice = await xenditRes.json()
 
     // 6. Persist gateway_order_id via service_role RPC
-    const serviceClient = getServiceClient()
     const { error: rpcErr } = await serviceClient.rpc('set_booking_gateway_order_id', {
       p_booking_id:  bookingId,
       p_order_id:    externalId,
@@ -165,6 +181,10 @@ export async function POST(request) {
     })
     if (rpcErr) {
       console.error('[Xendit] set_booking_gateway_order_id error:', rpcErr.message)
+      return NextResponse.json(
+        { error: 'Gagal menyimpan data invoice pembayaran. Silakan coba lagi.' },
+        { status: 500 }
+      )
     }
 
     return NextResponse.json({

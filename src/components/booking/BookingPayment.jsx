@@ -16,10 +16,10 @@ import PassengerServices from '@/components/services/PassengerServices'
 import JourneyStatusTimeline from '@/components/services/JourneyStatusTimeline'
 
 // ── Xendit payment opener ──────────────────────────────────────────────────────
-// Opens the Xendit hosted invoice page in a new tab, then polls the booking
-// status until the webhook confirms payment (or timeout).
-async function openXenditInvoice(invoiceUrl) {
-  window.open(invoiceUrl, '_blank', 'noopener,noreferrer')
+// Redirects to the Xendit hosted invoice page in the same tab so popup blockers
+// never interfere; Xendit redirects back via success_redirect_url / failure_redirect_url.
+function openXenditInvoice(invoiceUrl) {
+  window.location.assign(invoiceUrl)
 }
 
 function localDateValue(value) {
@@ -182,6 +182,7 @@ export default function BookingPayment({ bookingId }) {
         // Fallback ke simulasi jika Xendit belum dikonfigurasi
         if (createRes.status === 503) {
           toast('Xendit belum dikonfigurasi — menggunakan pembayaran simulasi.', { icon: '⚠️' })
+          const supabase = createClient()
           const { error: simError } = await supabase.rpc('simulate_booking_payment', {
             p_booking_id: booking.id,
           })
@@ -206,16 +207,9 @@ export default function BookingPayment({ bookingId }) {
         return
       }
 
-      // 3. Buka halaman invoice Xendit di tab baru
+      // 3. Arahkan ke halaman invoice Xendit (redirect di tab yang sama agar bebas popup blocker)
       openXenditInvoice(createData.invoiceUrl)
-
-      // 4. Tampilkan info ke user dan mulai polling status
-      toast.success('Halaman pembayaran Xendit telah dibuka di tab baru. Selesaikan pembayaran di sana.', { duration: 8000 })
-      setProcessing(false)
-      processingRef.current = false
-
-      // 5. Poll booking status — webhook akan update DB setelah pembayaran selesai
-      await reloadBookingAfterPayment()
+      return
 
     } catch (err) {
       toast.error(`Kesalahan pembayaran: ${err.message}`)
@@ -223,36 +217,6 @@ export default function BookingPayment({ bookingId }) {
       processingRef.current = false
       setProcessing(false)
     }
-  }
-
-  /** Poll booking status setelah Xendit callback mengkonfirmasi pembayaran */
-  async function reloadBookingAfterPayment(retries = 20, delayMs = 3000) {
-    const supabase = createClient()
-    for (let i = 0; i < retries; i++) {
-      await new Promise(r => setTimeout(r, delayMs))
-      const { data } = await supabase
-        .from('bookings')
-        .select('status')
-        .eq('id', booking.id)
-        .single()
-      if (data?.status === 'paid') {
-        setBooking(prev => prev ? ({ ...prev, status: 'paid' }) : null)
-        setPayment(prev => prev ? ({ ...prev, status: 'confirmed', confirmed_at: new Date().toISOString() }) : null)
-        toast.success('Pembayaran dikonfirmasi! Tiket digital telah diterbitkan.')
-        if (booking?.schedule_id) {
-          fetch('/api/staff/sync-assignment', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ scheduleId: booking.schedule_id }),
-          }).catch(() => {})
-        }
-        router.push('/dashboard/passenger?tab=tickets')
-        return
-      }
-    }
-    // Webhook mungkin lambat — arahkan ke dashboard, status akan update sendiri
-    toast('Pembayaran sedang diproses. Cek status tiket di dashboard.', { icon: '⏳', duration: 6000 })
-    router.push('/dashboard/passenger?tab=tickets')
   }
 
   /** Cek status pembayaran manual — dipanggil saat user klik tombol atau redirect dari Xendit */
