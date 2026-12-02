@@ -1,7 +1,19 @@
 'use client'
 
 import React from 'react'
-import { interpolate, useCurrentFrame, useVideoConfig } from 'remotion'
+// Local implementations — no dependency on remotion package at all.
+// When used inside a real Remotion Composition (npm run remotion:preview),
+// the component reads frame/width/height from props instead.
+function interpolate(value, inputRange, outputRange) {
+  const [inMin, inMax] = inputRange
+  const [outMin, outMax] = outputRange
+  const t = Math.max(0, Math.min(1, (value - inMin) / (inMax - inMin)))
+  return outMin + t * (outMax - outMin)
+}
+// These are intentional no-ops — the component always uses the prop fallback path
+// (the try/catch in NightTrainBumper catches errors from these stubs).
+function useCurrentFrame() { throw new Error('Outside Remotion context') }
+function useVideoConfig() { throw new Error('Outside Remotion context') }
 
 // Predefined static star positions for consistent rendering across frames
 const STARS = [

@@ -2,9 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
+import { useRouter, useSearchParams } from 'next/navigation'
 import QRCode from 'qrcode'
-import { ArrowLeft, Banknote, CalendarDays, CheckCircle2, Clock3, CreditCard, LoaderCircle, MapPin, RefreshCw, Smartphone, Ticket, Train } from 'lucide-react'
+import { ArrowLeft, CalendarDays, CheckCircle2, Clock3, CreditCard, LoaderCircle, MapPin, RefreshCw, Ticket, Train } from 'lucide-react'
 import toast from 'react-hot-toast'
 import Navbar from '@/components/layout/Navbar'
 import EBoardingPass from '@/components/booking/EBoardingPass'
@@ -14,23 +14,13 @@ import { createClient } from '@/lib/supabase/client'
 import { formatDate, formatIDR, formatTime } from '@/lib/utils/formatters'
 import PassengerServices from '@/components/services/PassengerServices'
 import JourneyStatusTimeline from '@/components/services/JourneyStatusTimeline'
-import {
-  QrisLogo,
-  GopayLogo,
-  OvoLogo,
-  DanaLogo,
-  ShopeepayLogo,
-  BcaLogo,
-  MandiriLogo,
-  BniLogo,
-  BriLogo,
-} from '@/components/payment/PaymentLogos'
 
-const TICKET_PAYMENT_METHODS = [
-  { value: 'qr_payment', label: 'QRIS', description: 'Metode pembayaran simulasi', icon: CreditCard },
-  { value: 'e_wallet', label: 'E-wallet', description: 'Metode pembayaran simulasi', icon: Smartphone },
-  { value: 'bank_transfer', label: 'Transfer bank', description: 'Metode pembayaran simulasi', icon: Banknote },
-]
+// ── Xendit payment opener ──────────────────────────────────────────────────────
+// Opens the Xendit hosted invoice page in a new tab, then polls the booking
+// status until the webhook confirms payment (or timeout).
+async function openXenditInvoice(invoiceUrl) {
+  window.open(invoiceUrl, '_blank', 'noopener,noreferrer')
+}
 
 function localDateValue(value) {
   const date = new Date(value)
@@ -43,6 +33,8 @@ function localDateValue(value) {
 
 export default function BookingPayment({ bookingId }) {
   const router = useRouter()
+  const searchParams = useSearchParams()
+  const xenditStatus = searchParams.get('status') // 'success' | 'failure' | null
   const { user, loading: authLoading } = useAuth()
   const { confirm } = useConfirm()
   const [booking, setBooking] = useState(null)
@@ -62,6 +54,7 @@ export default function BookingPayment({ bookingId }) {
   const [rescheduleLoading, setRescheduleLoading] = useState(false)
   const [error, setError] = useState('')
   const [processing, setProcessing] = useState(false)
+  const [checkingPayment, setCheckingPayment] = useState(false)
   const processingRef = useRef(false)
   const [selectedPaymentMethod, setSelectedPaymentMethod] = useState('qr_payment')
   const [selectedWallet, setSelectedWallet] = useState('gopay')
@@ -173,47 +166,190 @@ export default function BookingPayment({ bookingId }) {
     processingRef.current = true
     setProcessing(true)
 
-    const supabase = createClient()
-    const { error: methodError } = await supabase.rpc('select_booking_payment_method', {
-      p_booking_id: booking.id,
-      p_payment_method: selectedPaymentMethod,
-    })
-    if (methodError) {
-      processingRef.current = false
-      setProcessing(false)
-      if (methodError.message.includes('Only your active pending bookings can select a payment method')) {
-        setNow(Date.now())
-        toast.error('Waktu pembayaran telah habis atau booking tidak lagi aktif. Silakan buat booking baru.')
-      } else {
-        toast.error(`Metode pembayaran gagal dipilih: ${methodError.message}`)
-      }
-      return
-    }
+    try {
+      // 1. Langsung buka Xendit tanpa perlu pilih metode dulu
+      // (Xendit yang menampilkan semua pilihan metode pembayaran)
 
-    const { error: paymentError } = await supabase.rpc('simulate_booking_payment', {
-      p_booking_id: booking.id,
-    })
-    if (paymentError) {
-      processingRef.current = false
-      setProcessing(false)
-      toast.error(`Pembayaran simulasi gagal: ${paymentError.message}`)
-      return
-    }
-
-    toast.success('Pembayaran simulasi berhasil. Tiket digital telah diterbitkan.')
-    if (booking?.schedule_id) {
-      fetch('/api/staff/sync-assignment', {
-        method: 'POST',
+      // 2. Request Xendit invoice from server-side route
+      const createRes = await fetch('/api/payment/xendit/create', {
+        method:  'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ scheduleId: booking.schedule_id }),
-      }).catch(() => {})
+        body:    JSON.stringify({ bookingId: booking.id }),
+      })
+      const createData = await createRes.json()
+
+      if (!createRes.ok || !createData.invoiceUrl) {
+        // Fallback ke simulasi jika Xendit belum dikonfigurasi
+        if (createRes.status === 503) {
+          toast('Xendit belum dikonfigurasi — menggunakan pembayaran simulasi.', { icon: '⚠️' })
+          const { error: simError } = await supabase.rpc('simulate_booking_payment', {
+            p_booking_id: booking.id,
+          })
+          if (simError) {
+            toast.error(`Pembayaran simulasi gagal: ${simError.message}`)
+            return
+          }
+          toast.success('Pembayaran simulasi berhasil. Tiket digital telah diterbitkan.')
+          setBooking(prev => prev ? ({ ...prev, status: 'paid' }) : null)
+          setPayment(prev => prev ? ({ ...prev, status: 'confirmed', confirmed_at: new Date().toISOString() }) : null)
+          if (booking?.schedule_id) {
+            fetch('/api/staff/sync-assignment', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ scheduleId: booking.schedule_id }),
+            }).catch(() => {})
+          }
+          router.push('/dashboard/passenger?tab=tickets')
+          return
+        }
+        toast.error(createData.error || 'Gagal menginisiasi pembayaran Xendit.')
+        return
+      }
+
+      // 3. Buka halaman invoice Xendit di tab baru
+      openXenditInvoice(createData.invoiceUrl)
+
+      // 4. Tampilkan info ke user dan mulai polling status
+      toast.success('Halaman pembayaran Xendit telah dibuka di tab baru. Selesaikan pembayaran di sana.', { duration: 8000 })
+      setProcessing(false)
+      processingRef.current = false
+
+      // 5. Poll booking status — webhook akan update DB setelah pembayaran selesai
+      await reloadBookingAfterPayment()
+
+    } catch (err) {
+      toast.error(`Kesalahan pembayaran: ${err.message}`)
+    } finally {
+      processingRef.current = false
+      setProcessing(false)
     }
-    setBooking(prev => prev ? ({ ...prev, status: 'paid' }) : null)
-    setPayment(prev => prev ? ({ ...prev, status: 'confirmed', confirmed_at: new Date().toISOString() }) : null)
-    processingRef.current = false
-    setProcessing(false)
+  }
+
+  /** Poll booking status setelah Xendit callback mengkonfirmasi pembayaran */
+  async function reloadBookingAfterPayment(retries = 20, delayMs = 3000) {
+    const supabase = createClient()
+    for (let i = 0; i < retries; i++) {
+      await new Promise(r => setTimeout(r, delayMs))
+      const { data } = await supabase
+        .from('bookings')
+        .select('status')
+        .eq('id', booking.id)
+        .single()
+      if (data?.status === 'paid') {
+        setBooking(prev => prev ? ({ ...prev, status: 'paid' }) : null)
+        setPayment(prev => prev ? ({ ...prev, status: 'confirmed', confirmed_at: new Date().toISOString() }) : null)
+        toast.success('Pembayaran dikonfirmasi! Tiket digital telah diterbitkan.')
+        if (booking?.schedule_id) {
+          fetch('/api/staff/sync-assignment', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ scheduleId: booking.schedule_id }),
+          }).catch(() => {})
+        }
+        router.push('/dashboard/passenger?tab=tickets')
+        return
+      }
+    }
+    // Webhook mungkin lambat — arahkan ke dashboard, status akan update sendiri
+    toast('Pembayaran sedang diproses. Cek status tiket di dashboard.', { icon: '⏳', duration: 6000 })
     router.push('/dashboard/passenger?tab=tickets')
   }
+
+  /** Cek status pembayaran manual — dipanggil saat user klik tombol atau redirect dari Xendit */
+  async function checkPaymentStatus() {
+    if (!booking || checkingPayment) return
+    setCheckingPayment(true)
+
+    try {
+      const checkRes = await fetch('/api/payment/xendit/check', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ bookingId: booking.id }),
+      })
+      const checkData = await checkRes.json()
+
+      if (checkData?.paid) {
+        setBooking(prev => prev ? ({ ...prev, status: 'paid' }) : null)
+        setPayment(prev => prev ? ({ ...prev, status: 'confirmed', confirmed_at: new Date().toISOString() }) : null)
+        toast.success('Pembayaran dikonfirmasi! Tiket digital telah diterbitkan.')
+        if (booking?.schedule_id) {
+          fetch('/api/staff/sync-assignment', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ scheduleId: booking.schedule_id }),
+          }).catch(() => {})
+        }
+        setCheckingPayment(false)
+        router.push('/dashboard/passenger?tab=tickets')
+        return
+      }
+
+      toast('Pembayaran belum terkonfirmasi. Pastikan transaksi berhasil di Xendit, lalu coba lagi.', { icon: '⏳', duration: 5000 })
+    } catch {
+      toast.error('Gagal mengecek status pembayaran. Coba lagi.')
+    }
+
+    setCheckingPayment(false)
+  }
+
+  // Auto-check dengan retry saat redirect balik dari Xendit dengan ?status=success
+  useEffect(() => {
+    if (xenditStatus !== 'success') return
+    if (!booking) return
+    if (booking.status === 'paid') {
+      router.push('/dashboard/passenger?tab=tickets')
+      return
+    }
+    if (booking.status !== 'pending') return
+
+    let cancelled = false
+    let attempts = 0
+    const maxAttempts = 10
+    const delay = 2000
+
+    async function autoCheck() {
+      while (!cancelled && attempts < maxAttempts) {
+        attempts++
+        try {
+          const res = await fetch('/api/payment/xendit/check', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ bookingId: booking.id }),
+          })
+          const data = await res.json()
+
+          if (cancelled) return
+
+          if (data?.paid) {
+            setBooking(prev => prev ? ({ ...prev, status: 'paid' }) : null)
+            setPayment(prev => prev ? ({ ...prev, status: 'confirmed', confirmed_at: new Date().toISOString() }) : null)
+            toast.success('Pembayaran dikonfirmasi! Tiket digital telah diterbitkan.')
+            if (booking?.schedule_id) {
+              fetch('/api/staff/sync-assignment', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ scheduleId: booking.schedule_id }),
+              }).catch(() => {})
+            }
+            router.push('/dashboard/passenger?tab=tickets')
+            return
+          }
+        } catch { /* retry */ }
+
+        // Tunggu sebelum retry berikutnya
+        await new Promise(r => setTimeout(r, delay))
+      }
+
+      if (!cancelled) {
+        toast('Pembayaran sedang diverifikasi. Cek status tiket di dashboard.', { icon: '⏳', duration: 6000 })
+        router.push('/dashboard/passenger?tab=tickets')
+      }
+    }
+
+    autoCheck()
+    return () => { cancelled = true }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [xenditStatus, booking?.id, booking?.status])
 
   async function cancelBooking() {
     if (!booking || processing) return
@@ -469,6 +605,17 @@ export default function BookingPayment({ bookingId }) {
           {error && <div role="alert" className="rh-card" style={{ padding: '1.25rem', color: 'var(--rh-danger)' }}>{error}</div>}
           {!booking && !error && <div aria-live="polite" className="rh-card" style={{ padding: '1.5rem' }}>Memuat booking…</div>}
 
+          {/* Auto-check spinner saat redirect dari Xendit */}
+          {xenditStatus === 'success' && booking?.status === 'pending' && (
+            <div className="rh-card" style={{ padding: '1.25rem', display: 'flex', alignItems: 'center', gap: '0.75rem', background: 'rgba(5,150,105,0.07)', border: '1px solid rgba(5,150,105,0.2)' }}>
+              <LoaderCircle size={20} className="rh-spin" style={{ color: 'var(--rh-success)', flexShrink: 0 }} />
+              <div>
+                <p style={{ margin: 0, fontWeight: 600, fontSize: '0.9rem', color: 'var(--rh-success)' }}>Memverifikasi pembayaran Xendit…</p>
+                <p style={{ margin: 0, fontSize: '0.78rem', color: 'var(--rh-text-2)' }}>Mohon tunggu, tiket akan diterbitkan otomatis.</p>
+              </div>
+            </div>
+          )}
+
           {booking && (
             <>
               <section className="rh-card rh-ticket-detail-shell">
@@ -494,162 +641,62 @@ export default function BookingPayment({ bookingId }) {
                         <Clock3 size={14} /> Batas: {new Date(booking.expires_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })} WIB
                       </span>
                     </div>
-                    <div className="passenger-food-payment-methods" role="radiogroup" aria-label="Metode pembayaran tiket">
-                      {/* 1. QRIS (Authentic Logo) */}
-                      <button
-                        type="button"
-                        className={`passenger-food-payment-method ${selectedPaymentMethod === 'qr_payment' ? 'is-selected' : ''}`}
-                        role="radio"
-                        aria-checked={selectedPaymentMethod === 'qr_payment'}
-                        onClick={() => setSelectedPaymentMethod('qr_payment')}
-                        disabled={processing}
-                        style={{ width: '100%', boxSizing: 'border-box' }}
-                      >
-                        <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '0.75rem', width: '100%' }}>
-                          <div style={{ display: 'flex', gap: '0.75rem', flex: 1, minWidth: 0 }}>
-                            <div style={{ padding: '4px 6px', background: '#ffffff', borderRadius: 8, border: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', flexShrink: 0, height: 'fit-content' }}>
-                              <QrisLogo height={24} />
-                            </div>
-                            <div style={{ flex: 1, minWidth: 0 }}>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
-                                <strong style={{ fontSize: '0.92rem' }}>QRIS</strong>
-                                <span style={{ fontSize: '0.68rem', fontWeight: 700, padding: '1px 6px', borderRadius: 4, background: '#fee2e2', color: '#b91c1c' }}>Semua Bank & E-Wallet</span>
-                              </div>
-                              <small style={{ color: 'var(--rh-text-2)', fontSize: '0.78rem', display: 'block', marginTop: 2, wordBreak: 'break-word' }}>
-                                BCA Mobile, Livin&apos; Mandiri, BRImo, BNI, GoPay, OVO, DANA, ShopeePay
-                              </small>
-                            </div>
-                          </div>
-                          <span className="passenger-food-payment-radio" style={{ flexShrink: 0, marginTop: 4 }} />
-                        </div>
-                      </button>
 
-                      {/* 2. E-WALLET (Authentic Logos: GoPay, OVO, DANA, ShopeePay) */}
-                      <div
-                        className={`passenger-food-payment-method ${selectedPaymentMethod === 'e_wallet' ? 'is-selected' : ''}`}
-                        onClick={() => setSelectedPaymentMethod('e_wallet')}
-                        role="radio"
-                        aria-checked={selectedPaymentMethod === 'e_wallet'}
-                        tabIndex={0}
-                        style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', cursor: 'pointer', width: '100%', boxSizing: 'border-box' }}
-                      >
-                        <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '0.75rem', width: '100%' }}>
-                          <div style={{ flex: 1, minWidth: 0 }}>
-                            <strong style={{ fontSize: '0.92rem', display: 'block' }}>Dompet Digital (E-Wallet)</strong>
-                            <small style={{ color: 'var(--rh-text-2)', fontSize: '0.78rem', display: 'block', marginTop: 2 }}>Pilih GoPay, OVO, DANA, atau ShopeePay</small>
-                            <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap', marginTop: 8 }}>
-                              <GopayLogo height={16} />
-                              <OvoLogo height={16} />
-                              <DanaLogo height={16} />
-                              <ShopeepayLogo height={16} />
-                            </div>
+                    {/* Banner: sudah bayar di Xendit, belum terkonfirmasi */}
+                    {xenditStatus === 'success' && (
+                      <div style={{
+                        display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                        flexWrap: 'wrap', gap: '0.75rem',
+                        padding: '0.85rem 1rem',
+                        marginBottom: '1rem',
+                        background: 'rgba(5,150,105,0.08)',
+                        border: '1px solid rgba(5,150,105,0.25)',
+                        borderRadius: 10,
+                      }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <CheckCircle2 size={18} style={{ color: 'var(--rh-success)', flexShrink: 0 }} />
+                          <div>
+                            <p style={{ margin: 0, fontWeight: 600, fontSize: '0.9rem', color: 'var(--rh-success)' }}>
+                              Pembayaran Xendit selesai
+                            </p>
+                            <p style={{ margin: 0, fontSize: '0.78rem', color: 'var(--rh-text-2)' }}>
+                              Klik tombol di bawah untuk konfirmasi dan terbitkan tiket
+                            </p>
                           </div>
-                          <span className="passenger-food-payment-radio" style={{ flexShrink: 0, marginTop: 4 }} />
                         </div>
-
-                        {selectedPaymentMethod === 'e_wallet' && (
-                          <div
-                            style={{
-                              display: 'grid',
-                              gridTemplateColumns: 'repeat(auto-fit, minmax(65px, 1fr))',
-                              gap: '0.5rem',
-                              marginTop: '0.75rem',
-                              paddingTop: '0.75rem',
-                              borderTop: '1px solid rgba(26,66,138,0.1)',
-                            }}
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            {[
-                              { id: 'gopay', label: 'GoPay', Logo: GopayLogo },
-                              { id: 'ovo', label: 'OVO', Logo: OvoLogo },
-                              { id: 'dana', label: 'DANA', Logo: DanaLogo },
-                              { id: 'shopeepay', label: 'ShopeePay', Logo: ShopeepayLogo },
-                            ].map(({ id, label, Logo }) => (
-                              <button
-                                key={id}
-                                type="button"
-                                className={`rh-payment-provider-btn ${selectedWallet === id ? 'is-active' : ''}`}
-                                onClick={() => setSelectedWallet(id)}
-                                style={{
-                                  display: 'flex',
-                                  flexDirection: 'column',
-                                  alignItems: 'center',
-                                  gap: 4,
-                                  padding: '0.5rem 0.25rem',
-                                  minWidth: 0,
-                                }}
-                              >
-                                <Logo height={18} />
-                                <span style={{ fontSize: '0.7rem', fontWeight: 600, color: selectedWallet === id ? 'var(--rh-primary)' : 'var(--rh-text-2)', whiteSpace: 'nowrap' }}>{label}</span>
-                              </button>
-                            ))}
-                          </div>
-                        )}
+                        <button
+                          className="rh-btn rh-btn-primary rh-btn-sm"
+                          type="button"
+                          onClick={checkPaymentStatus}
+                          disabled={checkingPayment}
+                          style={{ flexShrink: 0 }}
+                        >
+                          {checkingPayment
+                            ? <><LoaderCircle size={14} className="rh-spin" /> Mengecek…</>
+                            : <><RefreshCw size={14} /> Konfirmasi Pembayaran</>
+                          }
+                        </button>
                       </div>
+                    )}
 
-                      {/* 3. VIRTUAL ACCOUNT BANK (Authentic Logos: BCA, Mandiri, BNI, BRI) */}
-                      <div
-                        className={`passenger-food-payment-method ${selectedPaymentMethod === 'bank_transfer' ? 'is-selected' : ''}`}
-                        onClick={() => setSelectedPaymentMethod('bank_transfer')}
-                        role="radio"
-                        aria-checked={selectedPaymentMethod === 'bank_transfer'}
-                        tabIndex={0}
-                        style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', cursor: 'pointer', width: '100%', boxSizing: 'border-box' }}
-                      >
-                        <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '0.75rem', width: '100%' }}>
-                          <div style={{ flex: 1, minWidth: 0 }}>
-                            <strong style={{ fontSize: '0.92rem', display: 'block' }}>Virtual Account Bank</strong>
-                            <small style={{ color: 'var(--rh-text-2)', fontSize: '0.78rem', display: 'block', marginTop: 2 }}>Konfirmasi otomatis 24 jam</small>
-                            <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap', marginTop: 8 }}>
-                              <BcaLogo height={16} />
-                              <MandiriLogo height={16} />
-                              <BniLogo height={16} />
-                              <BriLogo height={16} />
-                            </div>
-                          </div>
-                          <span className="passenger-food-payment-radio" style={{ flexShrink: 0, marginTop: 4 }} />
-                        </div>
-
-                        {selectedPaymentMethod === 'bank_transfer' && (
-                          <div
-                            style={{
-                              display: 'grid',
-                              gridTemplateColumns: 'repeat(auto-fit, minmax(65px, 1fr))',
-                              gap: '0.5rem',
-                              marginTop: '0.75rem',
-                              paddingTop: '0.75rem',
-                              borderTop: '1px solid rgba(26,66,138,0.1)',
-                            }}
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            {[
-                              { id: 'bca', label: 'BCA VA', Logo: BcaLogo },
-                              { id: 'mandiri', label: 'Mandiri VA', Logo: MandiriLogo },
-                              { id: 'bni', label: 'BNI VA', Logo: BniLogo },
-                              { id: 'bri', label: 'BRI VA', Logo: BriLogo },
-                            ].map(({ id, label, Logo }) => (
-                              <button
-                                key={id}
-                                type="button"
-                                className={`rh-payment-provider-btn ${selectedBank === id ? 'is-active' : ''}`}
-                                onClick={() => setSelectedBank(id)}
-                                style={{
-                                  display: 'flex',
-                                  flexDirection: 'column',
-                                  alignItems: 'center',
-                                  gap: 4,
-                                  padding: '0.5rem 0.25rem',
-                                  minWidth: 0,
-                                }}
-                              >
-                                <Logo height={18} />
-                                <span style={{ fontSize: '0.7rem', fontWeight: 600, color: selectedBank === id ? 'var(--rh-primary)' : 'var(--rh-text-2)', whiteSpace: 'nowrap' }}>{label}</span>
-                              </button>
-                            ))}
-                          </div>
-                        )}
+                    {/* Info metode pembayaran — Xendit menampilkan semua pilihan */}
+                    <div style={{
+                      display: 'flex', alignItems: 'center', gap: '0.75rem',
+                      padding: '0.85rem 1rem',
+                      marginBottom: '1rem',
+                      background: 'var(--rh-surface)',
+                      border: '1px solid var(--rh-border)',
+                      borderRadius: 10,
+                    }}>
+                      <CreditCard size={20} style={{ color: 'var(--rh-primary)', flexShrink: 0 }} />
+                      <div>
+                        <p style={{ margin: 0, fontWeight: 600, fontSize: '0.9rem' }}>Semua metode pembayaran tersedia</p>
+                        <p style={{ margin: 0, fontSize: '0.78rem', color: 'var(--rh-text-2)', marginTop: 2 }}>
+                          Transfer Bank, E-Wallet, QRIS, Virtual Account, Kartu Kredit
+                        </p>
                       </div>
                     </div>
+
                     <div className="passenger-food-payment-summary">
                       <span>Total tiket</span>
                       <strong>{formatIDR(booking.total_amount)}</strong>
@@ -657,7 +704,7 @@ export default function BookingPayment({ bookingId }) {
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem' }}>
                       <button className="rh-btn rh-btn-primary" type="button" onClick={confirmPayment} disabled={processing}>
                         {processing && <LoaderCircle size={16} className="rh-spin" />}
-                        {processing ? 'Memproses simulasi…' : `Bayar ${formatIDR(booking.total_amount)}`}
+                        {processing ? 'Membuka halaman pembayaran…' : 'Pilih Metode Pembayaran'}
                       </button>
                       <button className="rh-btn rh-btn-ghost" type="button" onClick={cancelBooking} disabled={processing}>
                         Batalkan booking
