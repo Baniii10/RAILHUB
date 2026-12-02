@@ -1,436 +1,372 @@
 # 🚆 RAILHUB - Sistem Informasi Reservasi & Operasional Kereta Api Terpadu
 
-[![Next.js](https://img.shields.io/badge/Next.js-16.4.3_Turbopack-000000?style=for-the-badge&logo=nextdotjs&logoColor=white)](https://nextjs.org/)
-[![React](https://img.shields.io/badge/React-19.0.0-61DAFB?style=for-the-badge&logo=react&logoColor=black)](https://react.dev/)
+[![Next.js](https://img.shields.io/badge/Next.js-16.4.6_Turbopack-000000?style=for-the-badge&logo=nextdotjs&logoColor=white)](https://nextjs.org/)
+[![React](https://img.shields.io/badge/React-19.3.0-61DAFB?style=for-the-badge&logo=react&logoColor=black)](https://react.dev/)
+[![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-v4-06B6D4?style=for-the-badge&logo=tailwindcss&logoColor=white)](https://tailwindcss.com/)
 [![Supabase](https://img.shields.io/badge/Supabase-PostgreSQL_15+-3FCF8E?style=for-the-badge&logo=supabase&logoColor=white)](https://supabase.com/)
+[![Three.js](https://img.shields.io/badge/Three.js-3D_Showroom-000000?style=for-the-badge&logo=threedotjs&logoColor=white)](https://threejs.org/)
+[![Remotion](https://img.shields.io/badge/Remotion-4.0_Motion-0B84F3?style=for-the-badge&logo=react&logoColor=white)](https://www.remotion.dev/)
 [![Vercel](https://img.shields.io/badge/Vercel-Production_Live-000000?style=for-the-badge&logo=vercel&logoColor=white)](https://railhub-indonesia.vercel.app)
-[![JavaScript](https://img.shields.io/badge/JavaScript-ES6+-F7DF1E?style=for-the-badge&logo=javascript&logoColor=black)](https://developer.mozilla.org/en-US/docs/Web/JavaScript)
-[![License](https://img.shields.io/badge/License-Academic_Simulation-1A428A?style=for-the-badge)](LICENSE)
 
-**RAILHUB** adalah platform web *full-stack* modern berskala enterprise untuk simulasi reservasi tiket, manajemen perjalanan, dan kendali operasional terpadu jaringan kereta api antarkota di Pulau Jawa. Sistem ini mengintegrasikan seluruh siklus perjalanan kereta api-mulai dari pencarian jadwal multi-stasiun, pemilihan kursi interaktif 40-seat gerbong, pemesanan tiket atomik bebas *double-booking*, penerbitan *e-boarding pass* berbasis QR Code, *reschedule* dan pembatalan otomatis 2 jam sebelum keberangkatan, pemesanan makanan & minuman restorasi kereta (*onboard dining*), meja layanan bantuan & barang tertinggal, hingga sistem operasional dinas petugas kondektur dan panel *monitoring* administrator dengan sistem navigasi sidebar modern.
+**RAILHUB** adalah platform web *full-stack* berbasis **Next.js 16 (App Router + Turbopack)** dan **Supabase (PostgreSQL + Auth + RLS)** untuk simulasi reservasi tiket, pelacakan perjalanan, komunitas railfans, serta kendali operasional terpadu jaringan kereta api antarkota di Pulau Jawa.
 
+Sistem ini mengintegrasikan seluruh siklus perjalanan kereta api—mulai dari pencarian jadwal multi-stasiun (sekali jalan maupun pulang-pergi), pemilihan kursi interaktif formasi 40 kursi per gerbong untuk 1–6 penumpang, pemesanan atomik anti *seat collision* dengan *advisory lock* PostgreSQL, checkout simulasi multi-metode (QRIS, E-Wallet, Transfer Bank/VA), penerbitan *e-boarding pass* ber-QR Code, pelacakan perjalanan interaktif (*Live Journey HUD* & Wi-Fi Kabin), *reschedule* dan pembatalan otomatis dengan aturan *cutoff*, pemesanan kuliner restorasi (*onboard dining*) dan meja bantuan/barang tertinggal, hingga **Showroom 3D Lokomotif** (Three.js), animasi **Remotion**, serta dashboard operasional **Kondektur**, **Petugas Gate**, dan **Administrator**.
+
+> 🔗 **GitHub Repository:** [https://github.com/Baniii10/RAILHUB](https://github.com/Baniii10/RAILHUB)  
 > 🌐 **Production URL:** [https://railhub-indonesia.vercel.app](https://railhub-indonesia.vercel.app)  
-> 📌 *Catatan: Proyek ini merupakan simulasi komputasi berbasis data nyata jaringan perkeretaapian Indonesia untuk keperluan akademik dan pengujian sistem.*
+> 📌 *Catatan: Proyek ini merupakan simulasi sistem reservasi & operasional berbasis data jaringan perkeretaapian Pulau Jawa untuk keperluan akademik dan pengujian arsitektur full-stack.*
 
 ---
 
 ## 📋 Daftar Isi
-1. [Ringkasan Produk (Mini-PRD)](#1-ringkasan-produk-mini-prd)
-2. [Arsitektur & Teknologi](#2-arsitektur--teknologi)
-3. [Fitur Utama Berdasarkan Hak Akses (Role)](#3-fitur-utama-berdasarkan-hak-akses-role)
-4. [Desain Database & ERD](#4-desain-database--erd)
-5. [Implementasi Validasi 3 Lapis & Integritas Data](#5-implementasi-validasi-3-lapis--integritas-data)
-6. [Prasyarat & Petunjuk Instalasi](#6-prasyarat--petunjuk-instalasi)
-7. [Konfigurasi Environment (.env.example)](#7-konfigurasi-environment-envexample)
-8. [Inisialisasi Database, Migrasi & Seeding](#8-inisialisasi-database-migrasi--seeding)
-9. [Prosedur Pengujian & Verifikasi Kualitas](#9-prosedur-pengujian--verifikasi-kualitas)
-10. [Akun Demo & Akses Cepat Pengujian](#10-akun-demo--akses-cepat-pengujian)
+1. [Ringkasan Produk & Fitur Utama](#1-ringkasan-produk--fitur-utama)
+2. [Arsitektur & Tech Stack](#2-arsitektur--tech-stack)
+3. [Struktur Direktori Proyek](#3-struktur-direktori-proyek)
+4. [Fitur Berdasarkan Hak Akses (Role)](#4-fitur-berdasarkan-hak-akses-role)
+5. [Desain Database, ERD & RPC PostgreSQL](#5-desain-database-erd--rpc-postgresql)
+6. [Validasi Berlapis & Anti Seat-Collision](#6-validasi-berlapis--anti-seat-collision)
+7. [Prasyarat & Instalasi Lokal](#7-prasyarat--instalasi-lokal)
+8. [Konfigurasi Environment (`.env.local`)](#8-konfigurasi-environment-envlocal)
+9. [Inisialisasi & Patch Database Supabase](#9-inisialisasi--patch-database-supabase)
+10. [Pengujian & Verifikasi Kualitas](#10-pengujian--verifikasi-kualitas)
+11. [Akun Demo & Kredensial Pengujian (25 Petugas J01–J25)](#11-akun-demo--kredensial-pengujian-25-petugas-j01j25)
+12. [Tim Pengembang](#12-tim-pengembang)
 
 ---
 
-## 1. Ringkasan Produk (Mini-PRD)
+## 1. Ringkasan Produk & Fitur Utama
 
-### Latar Belakang Masalah
-Pengelolaan tiket dan perjalanan kereta api melibatkan kompleksitas tinggi: volume penumpang yang besar, keterbatasan kuota kursi per gerbong, sinkronisasi jadwal real-time antarkota, kepatuhan batas waktu check-in, dan kebutuhan koordinasi awak kereta (kondektur dan petugas gate) dengan pusat kendali. Sistem konvensional sering menghadapi risiko pemesanan kursi ganda (*race condition double-booking*), kesulitan pelacakan status keterlambatan dinas KA, serta terbatasnya layanan tambahan bagi penumpang di dalam gerbong (seperti pemesanan restorasi dan pelaporan kendala perjalanan).
-
-### Solusi & Tujuan
-RAILHUB hadir sebagai solusi terpusat yang:
-1. **Pencegahan Bentrok Kursi Mutlak (Anti Double-Booking):** Mengimplementasikan transaksi database atomik di level PostgreSQL dengan isolasi ketat sehingga dua pengguna yang memilih kursi sama dalam waktu bersamaan tidak akan pernah berhasil memesan secara duplikat.
-2. **Katalog Terverifikasi 50+ Stasiun & Armada Nyata:** Menghubungkan koridor rel utama Pulau Jawa (DKI Jakarta, Jawa Barat, Jawa Tengah, DI Yogyakarta, Jawa Timur, dan Banten) menggunakan data riil armada legendaris (Argo Bromo Anggrek, Taksaka, Argo Parahyangan, Argo Wilis, Turangga).
-3. **Penerbitan E-Boarding Pass & Validasi Lapangan 1-Tap:** Menghasilkan tiket digital dengan QR Code terenkripsi yang hanya dapat divalidasi satu kali oleh petugas gerbang/kondektur menggunakan kamera pemindai bawaan (*built-in webcam/mobile camera scanner*).
-4. **Sistem Operasional Kondektur & Admin dengan Sidebar Modern:** Menggantikan layout tab konvensional dengan *Operational Dashboard Shell* berbasis navigasi sidebar desktop (270px) dan *mobile swipeable pill tabs* yang responsif.
-5. **Kebijakan Fleksibilitas Penumpang (2 Jam Cutoff):** Memfasilitasi *reschedule* jadwal (denda selisih 20%) dan pembatalan tiket (pengembalian dana simulasi 80%) secara otomatis dengan batas waktu aman 2 jam sebelum jadwal keberangkatan.
+1. **Pencegahan Bentrok Kursi Mutlak (*Anti Seat Collision*):**
+   Menggabungkan `UNIQUE INDEX` pada `(schedule_id, seat_id)` di tabel `booking_seats` dan `tickets`, penguncian *advisory lock* per transaksi (`pg_advisory_xact_lock`) secara deterministik untuk mencegah *deadlock*, serta pembersihan otomatis *pending booking* kedaluwarsa (`ERR_SEAT_ALREADY_BOOKED`).
+2. **Katalog 50 Stasiun & 20 Armada Jawa:**
+   Menghubungkan koridor utama Pulau Jawa (DKI Jakarta, Jawa Barat, Jawa Tengah, DI Yogyakarta, Jawa Timur) dengan 20 armada nyata (Argo Bromo Anggrek, Argo Parahyangan, Taksaka, Argo Wilis, Turangga, Gajayana/Sembrani/Bima/Lodaya, dll.) serta generator jadwal prosedural real-time (`/api/schedules/search` & `/api/schedules/reschedule`).
+3. **Aturan Cutoff Operasional Nyata:**
+   - **Pemesanan Online:** Ditutup otomatis **1 jam** sebelum jadwal keberangkatan.
+   - **Reschedule & Pembatalan Mandiri:** Diperbolehkan maksimal **2 jam** sebelum keberangkatan (biaya reschedule 20% dari selisih tarif; pengembalian dana pembatalan simulasi 80% / potongan 20%).
+   - **Alur Kuliner Onboard:** Pesanan makanan penumpang hanya bisa dikonfirmasi sebelum kereta berangkat; proses penyajian (`preparing` → `on_the_way` → `completed`) terbuka setelah status KA menjadi `departed`.
+4. **E-Boarding Pass & Validasi Kamera QR (`jsQR`):**
+   Tiket digital dengan QR Code unik (`qrcode`) yang divalidasi satu kali oleh Kondektur atau Petugas Gate Stasiun menggunakan kamera perangkat (`jsQR`) maupun input manual, lengkap dengan pengecekan kesesuaian stasiun tugas untuk petugas gate.
+5. **Pengalaman Visual Modern (Three.js, Remotion & PWA):**
+   - **Komunitas Railfans (`/railfans` & `/railfans/galeri`):** Showroom 3D interaktif 4 seri lokomotif legendaris Indonesia (`CC 206`, `CC 201`, `CC 203`, `CC 300 INKA`) menggunakan **Three.js**, sejarah perkeretaapian, galeri foto *marquee*, dan banner komunitas Discord.
+   - **Motion Video (`Remotion`):** 5 komposisi animasi (`NightTrainBumper`, `PwaPromoBumper`, `DiscordChatBumper`, `AboutNetworkBumper`, `LiveTrainScene`) untuk *hero*, *login*, *about*, dan *Live Journey HUD*.
+   - **Instalasi PWA & Tema Waktu WIB:** Dukungan prompt instalasi PWA di homepage serta latar *hero* siang/malam otomatis berdasarkan waktu `Asia/Jakarta` (WIB).
+6. **Dashboard Operasional Terpadu + Ekspor Laporan Excel (`.xls`):**
+   Menggunakan `OperationalDashboardShell` responsif dengan navigasi sidebar/topbar, *filter bar* & *pagination* (`AdminDataControls`), visualisasi chart SVG *zero-dependency* (`DonutProgress`, `HorizontalBarChart`, `SegmentedStatusBar`), serta ekspor laporan terformat `.xls` (`exportStyledExcel`).
 
 ---
 
-## 2. Arsitektur & Teknologi
+## 2. Arsitektur & Tech Stack
 
-### Tech Stack Utama
-- **Framework Full-Stack:** [Next.js 16.4.3](https://nextjs.org/) (App Router, Turbopack, Partial Prerendering / PPR, Cache Components)
-- **Library UI & Reaktivitas:** [React 19](https://react.dev/), [Lucide React Icons](https://lucide.dev/)
-- **Desain & Tipografi:** Custom Vanilla CSS Design System dengan CSS Variables (`#1A428A` Royal Blue, `#EA580C` Tangerine, `#059669` Emerald), Google Fonts Montserrat & Space Grotesk
-- **Database & Autentikasi:** [PostgreSQL 15+](https://www.postgresql.org/) & [Supabase Auth](https://supabase.com/) (`@supabase/ssr`, `@supabase/supabase-js`, Row Level Security / RLS)
-- **Pemindai & Barcode Engine:** `qrcode` (Pembuat QR tiket resolusi tinggi), `@zxing/browser` (Pemindai kamera QR code & barcode boarding pass)
-- **Sintesis Audio Kereta:** Web Audio API (`AudioContext`) untuk membangkitkan melodi genta/chime kedatangan stasiun khas PT KAI secara prosedural tanpa ketergantungan file eksternal
-- **Deployment & CI/CD:** [Vercel Production](https://vercel.com/) terintegrasi otomatis ke branch `main` GitHub
+| Lapisan | Teknologi & Paket Utama |
+| :--- | :--- |
+| **Framework & Compiler** | Next.js `16.4.6` (App Router, Turbopack, `cacheComponents`, `partialPrefetching`, `reactCompiler`) |
+| **UI & Styling** | React `19.3.0`, Tailwind CSS v4 (`@tailwindcss/turbopack`), Custom CSS Design System (`src/app/globals.css`), Montserrat & Roboto Mono (`next/font/google`) |
+| **Animasi & Visual 3D/Video** | `framer-motion` `^14.9.0`, `remotion` & `@remotion/player` `^4.0.541`, `three` `^0.187.0`, `lucide-react` `^1.66.0`, `react-hot-toast` `^2.6.1` |
+| **Database & Auth** | Supabase PostgreSQL (`@supabase/ssr`, `@supabase/supabase-js`), Row Level Security (RLS), PL/pgSQL RPC, Advisory Locks |
+| **QR Code & Scanner** | `qrcode` `^1.5.4` (generator E-Boarding Pass), `jsqr` `^1.4.0` (pemindai kamera QR) |
+| **Utilitas Waktu & Laporan** | `date-fns` `^4.4.0`, formatter zona waktu WIB (`Asia/Jakarta`), generator ekspor Excel `.xls` (`src/lib/utils/exportReport.js`) |
+| **Deployment** | Vercel (`main` / `master`) & GitHub (`Baniii10/RAILHUB`) |
 
-### Struktur Direktori Proyek
+---
+
+## 3. Struktur Direktori Proyek
+
 ```text
-c:\Projects\RAILHUB-1/
+RAILHUB-1/
+├── public/
+│   ├── images/                           # Aset promo, interior/kelas KA, lokomotif, & logo pembayaran resmi (QRIS, GoPay, BRI)
+│   └── videos/                           # Aset video latar perjalanan
 ├── src/
-│   ├── app/                              # Next.js App Router (Rute & Halaman)
-│   │   ├── (public)/                     # Beranda, Jadwal KA (/trains), Tentang (/about), FAQ, Kontak
-│   │   ├── api/schedules/reschedule/     # Endpoint generator jadwal prosedural harian real-time
-│   │   ├── auth/                         # Autentikasi: Login, Register, OAuth Callback
-│   │   ├── booking/[scheduleId]/         # Alur pemilihan gerbong/kursi & input data penumpang
-│   │   ├── booking/payment/[bookingId]/  # Checkout pembayaran simulasi & tiket aktif
-│   │   ├── dashboard/admin/              # Pusat kendali operasional Administrator Sistem
-│   │   ├── dashboard/passenger/          # Portal Penumpang (Tiket, Reschedule, Refund, Riwayat)
-│   │   ├── dashboard/staff/              # Portal Dinas Lapangan Petugas Gerbang & Kondektur
-│   │   ├── globals.css                   # Core Design System, responsive breakpoints & themes
-│   │   └── layout.js                     # Root Layout: Provider Auth, Lang, ConfirmModal, Toast
-│   ├── components/                       # Komponen UI Reusable
-│   │   ├── auth/                         # Ilustrasi vektor lokomotif mobile & chip login demo
-│   │   ├── booking/                      # EBoardingPass, BookingPayment, Formasi Kursi 40-Seat
-│   │   ├── home/                         # SearchWidget, PopularTicketRoutes, MobilePortalHeader
-│   │   ├── layout/                       # Navbar, OperationalDashboardShell (Sidebar Navigation)
-│   │   ├── payment/                      # Authentic Vector Logos: QRIS, E-Wallet, Bank VA
-│   │   ├── services/                     # PassengerServices (Restorasi KA & Laporan Masalah)
-│   │   ├── staff/                        # TicketScanner (Pemindai Kamera Live QR/Barcode)
-│   │   └── ui/                           # LiveRoleClock, RailConfirmDialog, VectorLogos KAI
-│   ├── contexts/                         # React Contexts (AuthContext, ConfirmDialogContext, LangContext)
-│   └── lib/                              # Logika Bisnis & Utilitas Inti
-│       ├── auth/roles.js                 # Role boundary isolator & sanitasi rute navigasi
-│       ├── data/scheduleGenerator.js     # Generator jadwal dinamis prosedural real-time
-│       ├── operations/journey-status.js  # Mesin transisi status perjalanan KA (State Machine)
-│       ├── supabase/                     # Supabase Client, Server, & Middleware cookies helper
-│       └── utils/formatters.js           # Formatter Rupiah, Tanggal Indonesia, Waktu WIB
+│   ├── app/                              # Next.js App Router
+│   │   ├── page.js                       # Beranda (Hero Siang/Malam WIB, SearchWidget, Promo, Rute Populer, PWA Bento)
+│   │   ├── trains/page.js                # Pencarian jadwal & filter KA (sekali jalan / pulang-pergi, 1–6 penumpang)
+│   │   ├── booking/[scheduleId]/page.js  # Pemilihan gerbong/kursi (40-seat) & data 1–6 penumpang
+│   │   ├── booking/payment/[bookingId]/  # Checkout simulasi, reschedule, pembatalan, & E-Boarding Pass QR
+│   │   ├── railfans/                     # Halaman Komunitas Railfans, Showroom 3D Three.js & /railfans/galeri
+│   │   ├── about/ | faq/ | contact/      # Halaman informasi perusahaan, FAQ & pusat bantuan/kontak
+│   │   ├── auth/                         # Login (1-Click Demo + 25 Petugas + Google OAuth), Register, OAuth Callback
+│   │   ├── dashboard/
+│   │   │   ├── passenger/                # Portal Penumpang (Perjalanan Live HUD, Tiket QR, Layanan, Akun)
+│   │   │   ├── staff/                    # Portal Kondektur & Petugas Gate (Scan QR, Manifest, Status KA, Layanan)
+│   │   │   ├── admin/                    # Pusat Kendali Admin (Ringkasan, Perjalanan, Layanan, Petugas, Master Data, Transaksi)
+│   │   │   ├── orders/ & reports/        # Manajemen pesanan kuliner & laporan penumpang untuk Admin/Kondektur
+│   │   └── api/
+│   │       ├── schedules/search/         # Fallback pencarian jadwal & generator jadwal prosedural
+│   │       ├── schedules/reschedule/     # Generator jadwal harian & ketersediaan reschedule
+│   │       ├── booking/cancel/           # Endpoint pembatalan tiket terbayar (refund simulasi 80%)
+│   │       ├── staff/sync-assignment/    # Sinkronisasi otomatis penugasan jadwal ke 25+ akun petugas
+│   │       └── admin/                    # auto-bundle-staff, create-staff, journey-manifest, financial-report
+│   ├── components/
+│   │   ├── about/ | auth/ | food/ | home/ | support/
+│   │   ├── booking/                      # BookingFlow, BookingPayment, EBoardingPass, SearchWidget, TrainSearchResults
+│   │   ├── journey/                      # LiveJourneyMapTracker, LiveJourneyAnimatedHUD, TrainWifiHub, JourneyPromoBanner
+│   │   ├── layout/                       # Navbar, Footer, OperationalDashboardShell, RouteTransition, WhatsAppBubble
+│   │   ├── payment/                      # PaymentLogos (QRIS, GoPay, OVO, DANA, ShopeePay, BCA, Mandiri, BNI, BRI)
+│   │   ├── railfans/                     # Locomotive3DViewer (Three.js), RailwayHistorySection, GalleryMarqueeSection, DiscordCommunityBanner
+│   │   ├── services/                     # PassengerServices, StaffServiceDesk, JourneyStatusTimeline
+│   │   ├── staff/                        # TicketScanner (jsQR camera scanner)
+│   │   └── ui/                           # AdminDataControls, OperationalCharts, LiveRoleClock, RailConfirmDialog, RailLoader, VectorLogos
+│   ├── contexts/                         # AuthContext, ConfirmDialogContext, LangContext
+│   ├── lib/
+│   │   ├── auth/roles.js                 # Isolator hak akses role & sanitasi rute (admin, conductor, gate, passenger)
+│   │   ├── data/                         # stationsCatalog.js (50 stasiun), rawFleetCatalog.js (20 KA), staffAccounts.js (25 petugas), scheduleGenerator.js
+│   │   ├── i18n/translations.js          # Dukungan dwibahasa ID / EN
+│   │   ├── operations/journey-status.js  # State machine transisi status perjalanan KA
+│   │   ├── supabase/                     # client.js, server.js, env.js
+│   │   └── utils/                        # formatters.js, exportReport.js (.xls), account-detector.js
+│   ├── remotion/                         # Komposisi video/animasi Remotion (Root.jsx & 5 scene)
+│   └── proxy.js                          # Next.js 16 Route Guard, Supabase SSR session & isolasi akses role
 ├── supabase/
-│   ├── migrations/                       # 20 File Migrasi SQL Berurutan (RLS, RPC, Constraints)
-│   ├── schema.sql                        # Skema database relasional dasar
-│   └── seed.sql                          # Data awal master stasiun, kereta, rute, gerbong, kursi
+│   ├── migrations/                       # 20 file migrasi SQL berurutan (202610310001 s/d 202612010001)
+│   ├── COMPLETE_PRODUCTION_PATCH.sql     # Patch SQL idempoten lengkap untuk sinkronisasi production Supabase
+│   ├── RESET_ALL_BOOKINGS.sql            # Utilitas SQL untuk membersihkan seluruh transaksi uji coba
+│   └── config.toml
 ├── tests/
-│   └── auth-roles.test.mjs               # Test suite otomatis isolasi peran pengguna & hak akses
-├── DEPLOYMENT_GUIDE.md                   # SOP deployment GitHub multi-remote & Vercel
-├── package.json
-└── next.config.mjs
+│   └── auth-roles.test.mjs               # Unit test isolasi role & validasi redirect path
+├── DATA.md                               # Dokumentasi master data stasiun, armada, menu kuliner & akun
+├── DEPLOYMENT_GUIDE.md                   # SOP push multi-remote GitHub & deployment Vercel + Supabase
+├── next.config.mjs
+└── package.json
 ```
 
 ---
 
-## 3. Fitur Utama Berdasarkan Hak Akses (Role)
+## 4. Fitur Berdasarkan Hak Akses (Role)
 
 | Peran (Role) | Fitur & Hak Akses Utama |
 | :--- | :--- |
-| **Publik (Tanpa Login)** | • **Pencarian Jadwal Cerdas:** Menemukan kereta antarkota berdasarkan stasiun asal, stasiun tujuan, tanggal, dan jumlah penumpang.<br>• **Filter & Urutan:** Penyaringan rute berdasarkan kelas (Eksekutif, Bisnis, Ekonomi), harga termurah, durasi tercepat, dan jam berangkat.<br>• **Rute Populer Tiket:** Tampilan kartu tiket minimalis dengan animasi geser (*continuous sliding*) di mobile dan coret harga promo (*strikethrough pricing*).<br>• **Katalog 50+ Stasiun & Armada:** Eksplorasi stasiun se-Pulau Jawa dan spesifikasi kereta api unggulan.<br>• **Akses Cepat Mobile:** Pintasan langsung ke Tentang Kami (`/about`), FAQ (`/faq`), Kontak CS 24/7 (`/contact`), dan Tiket Saya.<br>• **Multi-Bahasa (ID/EN):** Pengalihan bahasa sistem dengan dialog konfirmasi kustom bertema Globe RailHub. |
-| **Penumpang (`passenger`)** | • **Autentikasi Aman:** Pendaftaran akun, login kredensial, Google OAuth, atau 1-Click Demo Login.<br>• **Peta Kursi Visual:** Memilih gerbong dan nomor kursi spesifik (formasi 40 kursi per gerbong) secara real-time.<br>• **Checkout Multi-Metode Resmi:** Pembayaran simulasi dengan logo asli Indonesia: QRIS (GPN), E-Wallet (GoPay, OVO, DANA, ShopeePay), dan Virtual Account (BCA, Mandiri, BNI, BRI).<br>• **E-Boarding Pass Dinamis:** Tiket ber-QR Code dengan hitung mundur boarding pass yang aktif 2 jam sebelum keberangkatan.<br>• **Reschedule & Pembatalan Otomatis:** Perubahan jadwal kereta (biaya 20%) dan pembatalan tiket (pengembalian 80%) secara mandiri maksimal 2 jam sebelum keberangkatan.<br>• **Layanan Restorasi Kereta:** Memesan hidangan kuliner khas kereta api langsung dari gerbong penumpang.<br>• **Meja Bantuan & Barang Tertinggal:** Melaporkan kendala fasilitas atau barang hilang ke awak dinas KA. |
-| **Petugas Kereta (`conductor` & `gate`)** | • **Dashboard Tugas Dinas:** Ringkasan dinas aktif, total manifest, rasio boarding penumpang, pesanan makanan, dan instruksi dinas.<br>• **Validasi Tiket Kamera (Gate & Bordes):** Pemindai QR code tiket langsung menggunakan kamera ponsel/laptop serta input manual nomor tiket.<br>• **Anti Double-Validation:** Mencegah tiket yang sama dipakai berulang kali melalui validasi atomik satu arah.<br>• **Manifest Penumpang Real-Time:** Daftar lengkap penumpang per jadwal, status boarding, dan nomor identitas (NIK/ID Card).<br>• **Status Perjalanan KA:** Memperbarui status dinas (`Scheduled` → `Boarding` → `Departed` → `Arrived` → `Delayed` → `Cancelled`) beserta catatan stasiun yang disinkronkan ke layar penumpang.<br>• **Meja Layanan Awak Kereta:** Memproses antrean pesanan makanan dan merespon laporan bantuan penumpang. |
-| **Administrator Sistem (`admin`)** | • **Pusat Kendali Operasional:** Pantauan metrik pendapatan simulasi, jadwal aktif, total stasiun, dan peringatan dini dinas kondektur yang belum terisi.<br>• **Katalog & Master Stasiun:** Tambah, edit, dan kelola stasiun di 6 provinsi Jawa.<br>• **Master Armada & Rute:** Konfigurasi nomor KA, nama lokomotif, kecepatan dinas, serta lintasan koridor rel.<br>• **Formasi Gerbong & Kursi:** Visualisasi 40 kursi per gerbong dan penentuan status kursi dinas/khusus.<br>• **Pemesanan & Rekapitulasi:** Audit transaksi booking, kode pembayaran, dan akun pengguna terdaftar.<br>• **Penugasan Petugas KA:** Menugaskan kondektur ke jadwal perjalanan KA yang aktif.<br>• **Pengumuman Sistem:** Menyiarkan protokol keselamatan dinas kepada seluruh awak operasional. |
+| **Publik / Tamu** | • Pencarian jadwal antarkota (sekali jalan & pulang-pergi) untuk 1–6 penumpang dengan filter kelas, harga, durasi, dan jam berangkat.<br>• Eksplorasi 50 stasiun Jawa, rute populer, promo slider, showcase kelas (Luxury, Eksekutif, Bisnis, Ekonomi), serta PWA installer.<br>• Komunitas Railfans (`/railfans` & `/railfans/galeri`) dengan **Showroom 3D Lokomotif**, sejarah rel Indonesia, dan galeri foto.<br>• Halaman `/about`, `/faq`, `/contact`, toggle bahasa **ID/EN**, serta tombol **WhatsApp Customer Service** mengambang khusus tamu. |
+| **Penumpang (`passenger`)** | • Autentikasi email/password, Google OAuth, serta 1-Click Demo Login.<br>• Peta pemilihan kursi interaktif 40 kursi per gerbong (1–6 penumpang per booking) secara real-time.<br>• Checkout simulasi dengan logo pembayaran resmi: **QRIS**, **E-Wallet** (GoPay, OVO, DANA, ShopeePay), dan **Transfer Bank / VA** (BCA, Mandiri, BNI, BRI).<br>• **Live Journey Tracker (`/dashboard/passenger`):** Animasi HUD perjalanan kereta (Remotion), progres rute/perhentian, info Wi-Fi kabin (`TrainWifiHub`), dan *E-Boarding Pass* QR.<br>• **Reschedule & Pembatalan Mandiri:** Batas waktu maksimal 2 jam sebelum keberangkatan (biaya reschedule 20% selisih tarif / refund simulasi 80%).<br>• **Layanan Gerbong:** Pemesanan kuliner restorasi kereta dan pelaporan bantuan / barang tertinggal. |
+| **Petugas Kondektur (`conductor`)** | • Dashboard `/dashboard/staff` dengan banner informasi dinas spesifik (nama KA, rute, tanggal, jam berangkat & tiba) serta pembersihan badge notifikasi otomatis.<br>• **Scan Tiket (`TicketScanner`):** Pemindai QR Code kamera live (`jsQR`) & input manual dengan validasi anti pakai ulang.<br>• **Daftar Penumpang:** Manifest real-time, filter/pencarian, cetak manifest, dan ekspor laporan Excel (`.xls`).<br>• **Status Kereta:** Transisi status perjalanan (`scheduled` → `boarding` → `departed` → `arrived` / `delayed` / `cancelled`).<br>• **Layanan Kereta:** Konfirmasi pesanan kuliner sebelum berangkat, proses penyajian/pengantaran setelah status KA `departed`, serta tindak lanjut laporan penumpang. |
+| **Petugas Gate (`gate`)** | • Akses terbatas khusus **Ringkasan Gate** dan **Scan Tiket** di `/dashboard/staff` sesuai stasiun penugasan (`GMR`, `PSE`, `BD`, `YK`, `SBI`).<br>• Validasi boarding gate satu arah berdasarkan stasiun keberangkatan tiket dan status pembayaran. |
+| **Administrator (`admin`)** | • Dashboard `/dashboard/admin` dengan 6 modul utama: **Ringkasan**, **Perjalanan**, **Layanan** (mode *read-only* audit), **Petugas**, **Master Data** (Kereta, Rute, Stasiun), dan **Transaksi** (Keuangan, Pemesanan, Pengguna).<br>• Filter bar modern, *segmented tabs*, dan *pagination* (`AdminDataControls`), chart KPI SVG (`OperationalCharts`), serta modal **Manifest Perjalanan** (`/api/admin/journey-manifest`).<br>• **Auto-Bundling 25 Petugas:** Pembuatan akun dan sinkronisasi penugasan otomatis untuk `j01`–`j25` (`/api/admin/auto-bundle-staff`, `/api/admin/create-staff`, `/api/staff/sync-assignment`).<br>• Ekspor laporan keuangan & operasional bergaya Excel (`.xls`) melalui `/api/admin/financial-report` dan `exportStyledExcel`. |
 
 ---
 
-## 4. Desain Database & ERD
+## 5. Desain Database, ERD & RPC PostgreSQL
 
 ### Entity-Relationship Diagram (ERD)
 
 ```mermaid
 erDiagram
     PROFILES ||--o{ BOOKINGS : "membuat"
-    PROFILES ||--o{ STAFF_ASSIGNMENTS : "ditugaskan_sebagai"
-    PROFILES ||--o{ PASSENGER_REPORTS : "mengirim_laporan"
-    
+    PROFILES ||--o{ STAFF_ASSIGNMENTS : "ditugaskan_pada"
+
+    STATIONS ||--o{ ROUTES : "stasiun_asal"
+    STATIONS ||--o{ ROUTES : "stasiun_tujuan"
+    STATIONS ||--o{ ROUTE_STOPS : "persinggahan"
+    STATIONS ||--o{ PROFILES : "lokasi_gate"
+
+    ROUTES ||--o{ ROUTE_STOPS : "memiliki"
+    ROUTES ||--o{ SCHEDULES : "dijadwalkan"
+
     TRAINS ||--o{ CARRIAGES : "memiliki"
-    CARRIAGES ||--o{ SEATS : "memuat_40"
-    
-    STATIONS ||--o{ ROUTES : "sebagai_asal"
-    STATIONS ||--o{ ROUTES : "sebagai_tujuan"
-    
-    ROUTES ||--o{ SCHEDULES : "dijadwalkan_pada"
     TRAINS ||--o{ SCHEDULES : "melayani"
-    
-    SCHEDULES ||--o{ BOOKINGS : "dipesan_dalam"
-    SCHEDULES ||--o{ STAFF_ASSIGNMENTS : "diawasi_oleh"
-    SCHEDULES ||--o{ JOURNEY_STATUS_HISTORY : "memiliki_riwayat"
-    
-    BOOKINGS ||--|| PAYMENTS : "memiliki_transaksi"
+    CARRIAGES ||--o{ SEATS : "memuat_40"
+
+    SCHEDULES ||--o{ FARES : "memiliki_tarif"
+    SCHEDULES ||--o{ BOOKINGS : "dipesan"
+    SCHEDULES ||--o{ STAFF_ASSIGNMENTS : "diawasi"
+    SCHEDULES ||--o{ JOURNEY_UPDATES : "riwayat_status"
+    SCHEDULES ||--o{ FOOD_ORDERS : "pesanan_kuliner"
+    SCHEDULES ||--o{ PASSENGER_REPORTS : "laporan_kendala"
+
+    BOOKINGS ||--|| PAYMENTS : "transaksi"
+    BOOKINGS ||--o{ PASSENGERS : "data_penumpang"
+    BOOKINGS ||--o{ BOOKING_SEATS : "mengunci_kursi"
     BOOKINGS ||--o{ TICKETS : "menerbitkan"
-    BOOKINGS ||--o{ FOOD_ORDERS : "memesan_makanan"
-    
-    TICKETS ||--|| SEATS : "menempati"
-    TICKETS ||--|| PASSENGERS : "dimiliki_oleh"
-    
-    FOOD_ORDERS ||--o{ FOOD_ORDER_ITEMS : "terdiri_dari"
+    BOOKINGS ||--o{ FOOD_ORDERS : "memesan"
+    BOOKINGS ||--o{ PASSENGER_REPORTS : "melaporkan"
+
+    SEATS ||--o{ BOOKING_SEATS : "dikunci_untuk"
+    SEATS ||--o{ TICKETS : "ditempati"
+    PASSENGERS ||--o{ BOOKING_SEATS : "menduduki"
+    PASSENGERS ||--o{ TICKETS : "pemegang_tiket"
+
+    FOOD_CATEGORIES ||--o{ FOOD_PRODUCTS : "mengelompokkan"
+    FOOD_ORDERS ||--o{ FOOD_ORDER_ITEMS : "berisi"
     FOOD_PRODUCTS ||--o{ FOOD_ORDER_ITEMS : "dipesan_sebagai"
-
-    PROFILES {
-        uuid id PK
-        string email
-        string full_name
-        string phone
-        string role "passenger | conductor | gate | admin"
-        string staff_type "conductor | gate"
-        timestamptz created_at
-    }
-
-    STATIONS {
-        uuid id PK
-        string code "GMR | BD | YK | SBI | SLO | etc"
-        string name
-        string city
-        string province
-        boolean is_active
-    }
-
-    TRAINS {
-        uuid id PK
-        string train_number "KA 1 | KA 34 | KA 68 | etc"
-        string name "Argo Bromo | Taksaka | etc"
-        string service_class "Eksekutif | Campuran | Ekonomi"
-    }
-
-    CARRIAGES {
-        uuid id PK
-        uuid train_id FK
-        integer carriage_number
-        string carriage_class
-        integer seat_capacity "40 Kursi"
-    }
-
-    SEATS {
-        uuid id PK
-        uuid carriage_id FK
-        string seat_number "1A | 1B | 1C | 1D ... 10D"
-        boolean is_active
-    }
-
-    SCHEDULES {
-        uuid id PK
-        uuid train_id FK
-        uuid route_id FK
-        timestamptz departure_time
-        timestamptz arrival_time
-        numeric base_fare
-        string status "scheduled | boarding | departed | arrived | delayed | cancelled"
-    }
-
-    BOOKINGS {
-        uuid id PK
-        string booking_code UK "RH-XXXXXX"
-        uuid user_id FK
-        uuid schedule_id FK
-        numeric total_amount
-        string status "pending | paid | cancelled | expired"
-        timestamptz expires_at
-    }
-
-    PAYMENTS {
-        uuid id PK
-        uuid booking_id FK
-        string method "qr_payment | e_wallet | bank_transfer"
-        string status "pending | paid | failed"
-        numeric amount
-        timestamptz confirmed_at
-    }
-
-    TICKETS {
-        uuid id PK
-        string ticket_number UK "TKT-YYYYMM-XXXX"
-        uuid booking_id FK
-        uuid passenger_id FK
-        uuid seat_id FK
-        boolean is_validated
-        timestamptz validated_at
-    }
 ```
 
-### Prosedur Tersimpan (RPC Functions) Utama di PostgreSQL
-- `search_train_schedules(p_origin, p_dest, p_date, p_class, p_sort)`: Mengkueri jadwal kereta yang aktif, menghitung sisa ketersediaan kursi secara dinamis, dan mengurutkan berdasarkan kriteria penumpang.
-- `create_atomic_booking(...)`: Membuat catatan pemesanan, mengunci kursi yang dipilih, memvalidasi ketersediaan secara konkuren, dan mencegah duplikasi kursi.
-- `simulate_booking_payment(p_booking_id)`: Memvalidasi batas waktu kedaluwarsa pembayaran, mengubah status menjadi `paid`, menerbitkan tiket unik ber-QR code, dan mencatat konfirmasi transaksi.
-- `select_booking_payment_method(p_booking_id, p_method)`: Menyimpan preferensi metode pembayaran resmi (`qr_payment`, `e_wallet`, `bank_transfer`).
-- `reschedule_paid_booking(p_booking_id, p_new_schedule_id, p_seat_mappings)`: Mengganti jadwal tiket yang telah terbayar dengan kalkulasi biaya 20% selisih tarif dan batas waktu maksimal 2 jam sebelum keberangkatan.
-- `cancel_paid_booking(p_booking_id)`: Membatalkan tiket terbayar secara atomik, mengosongkan kembali formasi kursi, dan mencatat pengembalian dana 80% (potongan denda 20%).
-- `validate_boarding_ticket(p_ticket_number)`: Memverifikasi keaslian tiket, memastikan keberangkatan kereta sesuai stasiun dinas petugas, dan menandai `is_validated = true` agar tidak bisa dipakai kembali.
-- `update_assigned_journey_status(p_schedule_id, p_status, p_note)`: Memperbarui fase perjalanan kereta api secara berurutan dan otomatis mendokumentasikan log ke `journey_status_history`.
+### Stored Procedures (RPC Functions) Utama di PostgreSQL
+- `search_train_schedules(p_origin_code, p_destination_code, p_departure_date, p_passengers)`: Mencari jadwal aktif dan menghitung sisa kursi yang tersedia.
+- `get_schedule_booking_data(p_schedule_id)`: Mengambil detail jadwal, tarif per kelas, dan status ketersediaan seluruh kursi dengan memeriksa `booking_seats` dan `tickets`.
+- `create_booking_for_current_user(...)`: Membuat booking atomik 1–6 penumpang dengan `pg_advisory_xact_lock` berurutan, pembersihan pending kedaluwarsa, pengecekan *cutoff* 1 jam, dan proteksi bentrok kursi (`ERR_SEAT_ALREADY_BOOKED`).
+- `select_booking_payment_method(p_booking_id, p_method)` & `simulate_booking_payment(p_booking_id)`: Memilih metode pembayaran simulasi dan menerbitkan tiket QR unik.
+- `reschedule_own_paid_booking(p_booking_id, p_schedule_id, p_seat_ids)`: Mengganti jadwal & kursi secara atomik (batas waktu 2 jam sebelum berangkat, biaya reschedule 20% selisih tarif) dengan proteksi *advisory lock*.
+- `cancel_own_paid_booking(p_booking_id)` & `cancel_own_pending_booking(p_booking_id)`: Membatalkan booking terbayar (refund simulasi 80%, batas 2 jam) atau pending booking, sekaligus melepaskan kunci kursi.
+- `validate_assigned_ticket(p_ticket_number)`: Validasi boarding tiket satu kali oleh kondektur/petugas gate sesuai stasiun atau jadwal tugasnya.
+- `update_assigned_journey_status(...)`: Memperbarui status perjalanan KA dan mencatat log ke `journey_updates`.
+- `create_passenger_food_order(...)`, `staff_update_food_order(...)`, `create_passenger_report(...)`, `staff_update_passenger_report(...)`: Mengelola pesanan kuliner onboard dan laporan kendala/barang tertinggal.
+- `get_admin_dashboard_stats()`, `admin_assign_staff(...)`, `admin_remove_staff_assignment(...)`, `admin_set_staff_role(...)`, `admin_set_user_role(...)`: Statistik operasional dan manajemen peran/penugasan oleh admin.
 
 ---
 
-## 5. Implementasi Validasi 3 Lapis & Integritas Data
+## 6. Validasi Berlapis & Anti Seat-Collision
 
-RAILHUB menerapkan arsitektur pengamanan data berlapis untuk menjaga integritas transaksi pemesanan transportasi publik:
-
+```text
+┌───────────────────────────────────────────────────────────────────────┐
+│ 1. FRONTEND (React 19 + RailConfirmDialog + Client Validation)        │
+│    • Validasi stasiun asal != tujuan, 1–6 penumpang, format identitas │
+│    • Penonaktifan tombol selama mutasi untuk mencegah double-submit   │
+│    • Dialog konfirmasi kustom RailConfirmDialog (tanpa alert bawaan)  │
+└───────────────────────────────────┬───────────────────────────────────┘
+                                    │
+                                    ▼
+┌───────────────────────────────────────────────────────────────────────┐
+│ 2. SERVER & ROUTE GUARD (src/proxy.js + src/lib/auth/roles.js)        │
+│    • Verifikasi sesi Supabase SSR Cookies di Next.js 16 proxy         │
+│    • Isolasi portal berdasarkan role (admin / conductor / gate / pax) │
+│    • Sanitasi query `next` & pembersihan cookie saat `?logout=1`      │
+└───────────────────────────────────┬───────────────────────────────────┘
+                                    │
+                                    ▼
+┌───────────────────────────────────────────────────────────────────────┐
+│ 3. DATABASE (PostgreSQL Constraints, RLS, Advisory Lock & PL/pgSQL)   │
+│    • Row Level Security (RLS) membatasi akses data sesuai kepemilikan │
+│    • UNIQUE INDEX `uq_booking_seats_schedule_seat` &                  │
+│      `uq_tickets_schedule_seat` pada `(schedule_id, seat_id)`         │
+│    • `pg_advisory_xact_lock` deterministik + `FOR UPDATE OF seat`     │
+│      menjamin nol double-booking saat akses bersamaan                 │
+└───────────────────────────────────────────────────────────────────────┘
 ```
-┌─────────────────────────────────────────────────────────────┐
-│ 1. LAPISAN FRONTEND (Client React & Custom RailHub Modal)   │
-│    • Sanitasi input stasiun asal != stasiun tujuan          │
-│    • Batas penumpang dewasa (1-4 pax), format NIK / No. KTP │
-│    • Tombol disable anti-double click saat proses mutating  │
-│    • Dialog konfirmasi kustom bertema KAI (tanpa alert bawaan)│
-└──────────────────────────────┬──────────────────────────────┘
-                               │
-                               ▼
-┌─────────────────────────────────────────────────────────────┐
-│ 2. LAPISAN BACKEND & ROUTE GUARD (Next.js Middleware & SSR)  │
-│    • Isolasi Dashboard per role di `src/lib/auth/roles.js`  │
-│    • Pencegahan akses cross-portal (Penumpang ↔ Petugas ↔ Admin)│
-│    • Token session validation via Supabase SSR Cookies      │
-│    • Sanitasi parameter query URL & proteksi redirect loop  │
-└──────────────────────────────┬──────────────────────────────┘
-                               │
-                               ▼
-┌─────────────────────────────────────────────────────────────┐
-│ 3. LAPISAN DATABASE (PostgreSQL Constraints, RLS & RPC)      │
-│    • Row Level Security (RLS) pada 15+ tabel operasional    │
-│    • PRIMARY KEY, FOREIGN KEY ON DELETE RESTRICT            │
-│    • UNIQUE CONSTRAINT pada `booking_code` & `ticket_number` │
-│    • CHECK constraint status booking, pembayaran, & metode  │
-│    • Transaksi atomik PL/pgSQL dengan rollback otomatis     │
-└─────────────────────────────────────────────────────────────┘
-```
-
-1. **Lapisan 1 - Frontend (Client-Side Validation):**
-   - Validasi interaktif pemesanan: stasiun keberangkatan dan tujuan tidak boleh sama, tanggal berangkat tidak boleh di masa lampau, data penumpang wajib mengisi nomor identitas 16 digit yang valid.
-   - Mengganti seluruh 31 dialog bawaan browser (`window.alert`, `window.confirm`) dengan komponen kustom `RailConfirmDialog` dan `ConfirmDialogContext` yang konsisten dengan estetika RailHub.
-2. **Lapisan 2 - Backend & Server Guard (Next.js Middleware):**
-   - `src/middleware.js` dan `src/lib/auth/roles.js` secara ketat memverifikasi sesi dan hak akses akun:
-     - Akun ber-role `admin` dilarang memasuki area pemesanan penumpang biasa, dan langsung diarahkan ke `/dashboard/admin`.
-     - Akun ber-role `conductor` atau `gate` hanya dapat mengakses `/dashboard/staff`.
-     - Penumpang dilarang mengakses panel kendali operasional dan ditolak dengan HTTP 307 redirect.
-3. **Lapisan 3 - Database (PostgreSQL Constraints & RLS):**
-   - Kebijakan RLS membatasi hak baca dan tulis: penumpang hanya dapat melihat data tiket dan pemesanan milik akunnya sendiri (`auth.uid() = user_id`).
-   - Petugas kereta hanya diizinkan membaca manifest dan memvalidasi tiket pada jadwal yang ditugaskan kepada mereka di `staff_assignments`.
-   - Transaksi pemesanan dan pembatalan dibungkus dalam blok atomik database untuk mencegah inkonsistensi saat terjadi kegagalan jaringan di tengah proses.
 
 ---
 
-## 6. Prasyarat & Petunjuk Instalasi
+## 7. Prasyarat & Instalasi Lokal
 
 ### Prasyarat Sistem
-- **Node.js** versi `18.18.0` atau lebih baru (sangat direkomendasikan Node.js v20 LTS atau v22).
-- **npm** versi 9+ atau package manager sejenis (`pnpm`, `yarn`, `bun`).
-- Akun dan proyek aktif di **[Supabase](https://supabase.com/)** (PostgreSQL Database & Auth).
-- Browser modern dengan dukungan kamera (untuk pengujian fitur scanner QR Code tiket).
+- **Node.js** `22.x` (sesuai `engines.node` di `package.json`)
+- **npm** (atau package manager kompatibel)
+- Proyek aktif di **[Supabase](https://supabase.com/)**
+- Browser modern dengan akses kamera (untuk pengujian fitur pemindai QR Code)
 
-### Langkah Menjalankan Aplikasi Secara Lokal
+### Langkah Menjalankan Secara Lokal
 
-1. **Clone repository ini ke komputer lokal:**
+1. **Clone repository:**
    ```bash
-   git clone https://github.com/Bagaspermana0/railhub.git
-   cd railhub
+   git clone https://github.com/Baniii10/RAILHUB.git
+   cd RAILHUB
    ```
 
-2. **Instal seluruh paket dependensi:**
+2. **Instal dependensi:**
    ```bash
    npm install
    ```
 
-3. **Buat file environment lokal:**
-   Salin contoh konfigurasi atau buat file bernama `.env.local` di root direktori proyek:
-   ```bash
-   cp .env.example .env.local
-   ```
-   Isi variabel sesuai kredensial Supabase Anda (lihat bagian [Konfigurasi Environment](#7-konfigurasi-environment-envexample)).
+3. **Buat file `.env.local`** di root direktori (lihat format pada bagian [Konfigurasi Environment](#8-konfigurasi-environment-envlocal)).
 
-4. **Jalankan server pengembangan (Development Server):**
+4. **Jalankan server development:**
    ```bash
    npm run dev
    ```
-   Aplikasi akan aktif di [http://localhost:3000](http://localhost:3000).
+   Buka [http://localhost:3000](http://localhost:3000).
 
-5. **Build dan jalankan versi produksi secara lokal:**
+5. **Build & jalankan mode produksi secara lokal:**
    ```bash
    npm run build
    npm run start
    ```
 
+*(Opsional)* Script **Remotion Studio / Render** juga tersedia:
+```bash
+npm run remotion:preview
+npm run remotion:render
+```
+
 ---
 
-## 7. Konfigurasi Environment (`.env.example`)
+## 8. Konfigurasi Environment (`.env.local`)
 
-Buat file bernama `.env.local` pada direktori root proyek. Jangan pernah meng-commit file `.env.local` atau kunci rahasia (*service role key*) ke dalam repositori Git publik.
+Buat file `.env.local` pada root direktori proyek (jangan pernah meng-commit `.env.local` atau kunci rahasia ke Git):
 
 ```env
-# ==============================================================================
-# KONFIGURASI SUPABASE (WAJIB)
-# ==============================================================================
-# URL instance Supabase Anda (didapat dari Dashboard -> Settings -> API)
+# Konfigurasi Supabase (Wajib untuk database, jadwal & autentikasi)
 NEXT_PUBLIC_SUPABASE_URL=https://your-project-id.supabase.co
+NEXT_PUBLIC_SUPABASE_ANON_KEY=your-supabase-anon-or-publishable-key
 
-# Kunci Anonim Publik Supabase (aman diakses di sisi browser client)
-NEXT_PUBLIC_SUPABASE_ANON_KEY=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
-
-# Kunci Rahasia Service Role Supabase (HANYA untuk skrip CLI / migrasi backend)
-# PERINGATAN: JANGAN beri awalan NEXT_PUBLIC_ agar tidak bocor ke browser client!
-SUPABASE_SERVICE_ROLE_KEY=your-supabase-service-role-secret-key
-
-# ==============================================================================
-# KONFIGURASI DOMAIN & APLIKASI
-# ==============================================================================
-# URL basis aplikasi (gunakan http://localhost:3000 saat pengujian lokal)
+# Konfigurasi Aplikasi & Kontak Layanan
 NEXT_PUBLIC_APP_URL=http://localhost:3000
+NEXT_PUBLIC_WHATSAPP_NUMBER=6285875545245
+```
 
-# Nomor WhatsApp Resmi Customer Care RailHub untuk integrasi bantuan floating
-NEXT_PUBLIC_WHATSAPP_NUMBER=6281234567890
+> *Catatan:* Pada `src/lib/supabase/env.js` tersedia fallback ke instance proyek simulasi apabila `.env.local` belum disetel, namun untuk lingkungan lokal/production mandiri sangat disarankan mengisi variabel `.env.local` dengan kredensial proyek Supabase Anda sendiri.
+
+---
+
+## 9. Inisialisasi & Patch Database Supabase
+
+Struktur database, kebijakan RLS, fungsi RPC, dan proteksi anti bentrok kursi dikelola melalui **20 file migrasi** di `supabase/migrations/` serta file patch gabungan idempoten `supabase/COMPLETE_PRODUCTION_PATCH.sql`.
+
+### Opsi A: Melalui Supabase SQL Editor (Direkomendasikan)
+1. Buka **SQL Editor** pada dashboard proyek Supabase Anda.
+2. Jalankan migrasi berurutan di `supabase/migrations/` mulai dari `202610310001_search_train_schedules.sql` hingga `202612010001_prevent_seat_collision.sql`, **atau** jalankan skrip patch produksi [`supabase/COMPLETE_PRODUCTION_PATCH.sql`](supabase/COMPLETE_PRODUCTION_PATCH.sql) untuk memastikan seluruh fungsi reschedule, pembatalan 2 jam, akses gate/kondektur, dan pencegahan *seat collision* aktif.
+3. *(Opsional)* Untuk mengosongkan seluruh transaksi uji coba (*clean slate*), jalankan [`supabase/RESET_ALL_BOOKINGS.sql`](supabase/RESET_ALL_BOOKINGS.sql).
+
+### Opsi B: Melalui Supabase CLI
+```bash
+npx supabase login
+npx supabase link --project-ref <project-id-anda>
+npx supabase db push
 ```
 
 ---
 
-## 8. Inisialisasi Database, Migrasi & Seeding
+## 10. Pengujian & Verifikasi Kualitas
 
-Struktur database RAILHUB dibangun melalui skema dasar dan 20 file migrasi modular yang tersimpan di direktori `supabase/migrations/`.
+1. **Pengujian Isolasi Peran & Keamanan Rute (`tests/auth-roles.test.mjs`):**
+   ```bash
+   npm run test:roles
+   ```
+   Memverifikasi bahwa dashboard terisolasi per role (`admin`, `conductor`, `gate`, `passenger`), role operasional tidak dapat masuk ke portal penumpang, rute `next` pasca-login aman dari open redirect, dan akun demo terpetakan dengan benar.
 
-### Langkah Eksekusi SQL di Supabase SQL Editor:
-1. Buka dashboard proyek Supabase Anda, lalu masuk ke menu **SQL Editor**.
-2. Jalankan skema dasar: `supabase/schema.sql`.
-3. Jalankan data master awal: `supabase/seed.sql` (mengisi data stasiun, rute, kereta, gerbong, 40 kursi per gerbong, dan produk menu restorasi).
-4. Jalankan file migrasi secara berurutan sesuai timestamp nomor:
-   - `202610310001_search_train_schedules.sql` - Pencarian jadwal & kalkulasi ketersediaan kursi.
-   - `202610310002_secure_passenger_booking.sql` - Booking atomik dan penerbitan tiket ber-QR.
-   - `202610310003_staff_operations.sql` - Penugasan staf dan verifikasi boarding tiket.
-   - `202610310004_passenger_services.sql` - Menu restorasi dan laporan bantuan penumpang.
-   - `202610310005_simulated_schedule_calendar.sql` s/d `202610310007_expand_simulated_schedule_calendar.sql` - Kalender jadwal dinas 90 hari.
-   - `202611010001_ensure_40_seats_per_carriage.sql` - Standardisasi formasi 40 kursi gerbong.
-   - `202611010002_manage_paid_bookings.sql` - Mesin reschedule dan pembatalan tiket.
-   - `202611010003_food_order_checkout.sql` & `202611010004_ticket_payment_method.sql` - Rekam metode bayar resmi.
-   - `202611010006_enable_simulated_payments.sql` - Otomasi status pembayaran simulasi.
-   - `202611010007_expand_station_catalog.sql` - Katalog 50 stasiun koridor pulau Jawa.
-   - `202611020001_staff_passenger_journey_flow.sql` - State machine status dinas perjalanan KA.
-   - `20261104192451_role_station_access.sql` - Validasi stasiun penugasan gerbang/kondektur.
-   - `20261105061114_remove_midtrans_and_harden_roles.sql` - Hardening isolasi role pengguna.
-   - `20261105193000_reschedule_cancel_2hours.sql` - Enforce cutoff fleksibilitas 2 jam keberangkatan.
+2. **Pemeriksaan Linting ESLint:**
+   ```bash
+   npm run lint
+   ```
 
-### Generator Jadwal Otomatis Real-Time (Procedural Reschedule)
-Aplikasi dilengkapi dengan generator jadwal prosedural cerdas di `src/lib/data/scheduleGenerator.js` dan endpoint `/api/schedules/reschedule`. Setiap kali sistem dijalankan, generator akan memastikan tersedianya puluhan jadwal perjalanan aktif real-time untuk hari ini dan hari-hari berikutnya menggunakan kombinasi acak armada nyata dan koridor antarkota.
+3. **Verifikasi Production Build (Next.js Turbopack):**
+   ```bash
+   npm run build
+   ```
 
 ---
 
-## 9. Prosedur Pengujian & Verifikasi Kualitas
+## 11. Akun Demo & Kredensial Pengujian (25 Petugas J01–J25)
 
-RAILHUB dilengkapi dengan serangkaian pengujian otomatis untuk memvalidasi isolasi hak akses, sintaks kode, dan build produksi:
+Halaman login (`/auth/login`) menyediakan tombol **Login Cepat 1-Klik** serta daftar **25 Akun Petugas Terintegrasi**.
 
-### 1. Pengujian Isolasi Peran & Hak Akses (Role Boundary Tests)
-Memastikan akun penumpang tidak dapat mengakses panel admin/petugas, akun operasional diarahkan ke dashboard masing-masing, dan sanitasi pengalihan rute berjalan aman:
-```bash
-npm run test:roles
-```
-*Output Verifikasi:*
-```text
-✔ dashboard access is isolated by operational role (1.368ms)
-✔ operational roles cannot enter the passenger portal (0.2323ms)
-✔ post-login destinations are role-aware and boundary-safe (0.2694ms)
-✔ resolves demo operational roles correctly even before DB sync (0.2157ms)
-ℹ tests 4 | pass 4 | fail 0
-```
-
-### 2. Pemeriksaan Kualitas & Sintaks Kode (Linting)
-Menjalankan ESLint untuk memastikan seluruh kode bersih dari error sintaks, entitas unescaped, atau dependency hook yang hilang:
-```bash
-npm run lint
-```
-
-### 3. Kompilasi Produksi (Production Build Test)
-Menguji kompilasi seluruh halaman statis, dynamic server routes, dan partial prerendering menggunakan Turbopack:
-```bash
-npm run build
-```
-
----
-
-## 10. Akun Demo & Akses Cepat Pengujian
-
-Untuk mempermudah pengujian alur kerja aplikasi tanpa perlu mendaftar email secara manual, halaman login (`/auth/login`) menyediakan **Micro-Chips 1-Click Demo Login**:
-
-| Peran (Role) | Kredensial Email | Password Demo | Wilayah / Kereta Penugasan |
+### Akun Demo Utama
+| Peran (Role) | Email | Password | Keterangan |
 | :--- | :--- | :--- | :--- |
-| **Penumpang** | `penumpang.demo@railhub.id` | `DemoPassenger2026!` | Pemesanan Tiket & Layanan Penumpang |
-| **Administrator** | `admin.operasional@railhub.id` | `DemoAdmin2026!` | Pusat Kendali Seluruh Jaringan KA Jawa |
-| **Kondektur KA 1** | `petugas.argobromo@railhub.id` | `DemoStaff2026!` | KA Argo Bromo Anggrek (GMR ↔ SBI) |
-| **Kondektur KA 68** | `petugas.taksaka@railhub.id` | `DemoStaff2026!` | KA Taksaka (GMR ↔ YK) |
-| **Kondektur KA 34** | `petugas.parahyangan@railhub.id` | `DemoStaff2026!` | KA Argo Parahyangan (GMR ↔ BD) |
-| **Kondektur KA 6** | `petugas.argowilis@railhub.id` | `DemoStaff2026!` | KA Argo Wilis (BD ↔ SGU) |
-| **Kondektur KA 66** | `petugas.turangga@railhub.id` | `DemoStaff2026!` | KA Turangga (BD ↔ SGU) |
+| **Penumpang** | `penumpang.demo@railhub.id` | `DemoPassenger2026!` | Pemesanan tiket, pilih kursi, e-boarding pass, layanan |
+| **Administrator** | `admin.operasional@railhub.id` | `DemoAdmin2026!` | Pusat kendali jadwal, master data, petugas & keuangan |
+| **Kondektur KA 1** | `petugas.argobromo@railhub.id` | `DemoStaff2026!` | KA Argo Bromo Anggrek (`GMR ↔ SBI`) |
+| **Kondektur KA 68** | `petugas.taksaka@railhub.id` | `DemoStaff2026!` | KA Taksaka (`GMR ↔ YK`) |
+| **Kondektur KA 34** | `petugas.parahyangan@railhub.id` | `DemoStaff2026!` | KA Argo Parahyangan (`GMR ↔ BD`) |
+| **Kondektur KA 6** | `petugas.argowilis@railhub.id` | `DemoStaff2026!` | KA Argo Wilis (`BD ↔ SGU`) |
+| **Kondektur KA 66** | `petugas.turangga@railhub.id` | `DemoStaff2026!` | KA Turangga (`BD ↔ SGU`) |
+
+### Katalog 25 Akun Petugas Pre-Bundled (`src/lib/data/staffAccounts.js`)
+Seluruh akun di bawah ini menggunakan password default **`petugas123`**:
+- **Kondektur Kereta (`j01@gmail.com` s/d `j20@gmail.com`):** Mencakup 20 armada utama (`Airlangga`, `Argo Bromo Anggrek`, `Argo Dwipangga`, `Argo Lawu`, `Argo Parahyangan`, `Argo Semeru`, `Argo Wilis`, `Bima`, `Gaya Baru Malam Selatan`, `Jayabaya`, `Jayakarta`, `Kertajaya`, `Lodaya`, `Malabar`, `Mutiara Selatan`, `Pasundan`, `Sancaka`, `Sembrani`, `Taksaka`, `Turangga`).
+- **Petugas Gate Stasiun (`j21@gmail.com` s/d `j25@gmail.com`):**
+  - `j21@gmail.com` — Petugas Gate Stasiun Gambir (`GMR`)
+  - `j22@gmail.com` — Petugas Gate Stasiun Pasar Senen (`PSE`)
+  - `j23@gmail.com` — Petugas Gate Stasiun Bandung (`BD`)
+  - `j24@gmail.com` — Petugas Gate Stasiun Yogyakarta (`YK`)
+  - `j25@gmail.com` — Petugas Gate Stasiun Surabaya Pasarturi (`SBI`)
 
 ---
 
-## 📄 Lisensi & Hak Cipta
-Dikembangkan sebagai proyek simulasi teknologi rekayasa web transportasi modern. Seluruh data stasiun, nama armada kereta, dan rute diadaptasi dari jaringan publik perkeretaapian Pulau Jawa untuk tujuan edukasi dan peragaan arsitektur perangkat lunak *full-stack*.
+## 12. Tim Pengembang
+
+Proyek ini dikembangkan oleh **Kelompok 14**:
+- **Bagas Permana Putra** — System Architect & Full-Stack Developer
+- **Meca Rabbani Arianto** — Lead UI/UX & Frontend Engineer
+- **Fawaz Zayana Atha Rasendriya** — Operations & Backend Engineer
+
+---
+
+## 📄 Lisensi & Catatan Akademik
+Dikembangkan sebagai proyek simulasi sistem informasi perkeretaapian modern. Seluruh data stasiun, armada, tarif, dan transaksi pembayaran bersifat simulasi untuk tujuan edukasi dan demonstrasi arsitektur *full-stack*.
